@@ -18,9 +18,13 @@ export const TNT_CHAIN_DELAY = 0.05; // s
 
 /** Weld/blast break impulses, N·s. */
 export const WELD_BREAK_WOOD = 12;
-export const WELD_BREAK_METAL = 40;
+export const WELD_BREAK_METAL = 36; // 3 × wood
+export const WELD_BREAK_BALLAST = 48; // 4 × wood
+export const WELD_BREAK_GLASS = 4.2; // 0.35 × wood
 export const BLAST_BREAK_WOOD = 8;
-export const BLAST_BREAK_METAL = 30;
+export const BLAST_BREAK_METAL = 18;
+export const BLAST_BREAK_BALLAST = 24;
+export const BLAST_BREAK_GLASS = 3;
 
 /** D19 spring. */
 export const SPRING_MASS = 0.35;

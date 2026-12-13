@@ -1,15 +1,23 @@
 import { BALLOON_ENVELOPE_MASS } from "./aero";
 import {
+  BLAST_BREAK_BALLAST,
+  BLAST_BREAK_GLASS,
+  BLAST_BREAK_METAL,
   DETACHER_MASS,
   ROPE_MASS,
   SPRING_MASS,
   TNT_MASS,
+  WELD_BREAK_BALLAST,
+  WELD_BREAK_GLASS,
+  WELD_BREAK_METAL,
   WELD_BREAK_WOOD,
 } from "./devices";
 import type { StringKey } from "./i18n";
 
+export type StructureKind = "frame" | "metal" | "ballast" | "glass";
+
 export type PartKind =
-  | "frame"
+  | StructureKind
   | "wheel"
   | "engineSmall"
   | "engine"
@@ -24,7 +32,7 @@ export type PartKind =
   | "detacher"
   | "rope";
 
-export type DeviceKind = Exclude<PartKind, "frame" | "wheel">;
+export type DeviceKind = Exclude<PartKind, StructureKind | "wheel">;
 export type EngineKind = "engineSmall" | "engine" | "engineBig";
 export type PartCategory = "structure" | "power" | "aero" | "gear";
 
@@ -47,6 +55,9 @@ export interface PartDef {
 
 export const PART_ORDER: PartKind[] = [
   "frame",
+  "metal",
+  "ballast",
+  "glass",
   "wheel",
   "engineSmall",
   "engine",
@@ -73,6 +84,9 @@ export const CATEGORY_LABEL: Record<PartCategory, StringKey> = {
 
 export const PART_CATEGORY: Record<PartKind, PartCategory> = {
   frame: "structure",
+  metal: "structure",
+  ballast: "structure",
+  glass: "structure",
   wheel: "structure",
   engineSmall: "power",
   engine: "power",
@@ -88,7 +102,11 @@ export const PART_CATEGORY: Record<PartKind, PartCategory> = {
   rope: "gear",
 };
 
-export const isDeviceKind = (kind: PartKind): kind is DeviceKind => kind !== "frame" && kind !== "wheel";
+export const isStructureKind = (kind: PartKind): kind is StructureKind =>
+  kind === "frame" || kind === "metal" || kind === "ballast" || kind === "glass";
+
+export const isDeviceKind = (kind: PartKind): kind is DeviceKind =>
+  !isStructureKind(kind) && kind !== "wheel";
 
 export const isEngineKind = (kind: PartKind): kind is EngineKind =>
   kind === "engineSmall" || kind === "engine" || kind === "engineBig";
@@ -108,6 +126,36 @@ export const PARTS: Record<PartKind, PartDef> = {
     hy: 0.29,
     weldBreak: WELD_BREAK_WOOD,
     blastBreak: 8,
+  },
+  metal: {
+    kind: "metal",
+    nameKey: "part.metal.name",
+    hintKey: "part.metal.hint",
+    mass: 2.4,
+    hx: 0.29,
+    hy: 0.29,
+    weldBreak: WELD_BREAK_METAL,
+    blastBreak: BLAST_BREAK_METAL,
+  },
+  ballast: {
+    kind: "ballast",
+    nameKey: "part.ballast.name",
+    hintKey: "part.ballast.hint",
+    mass: 4.6,
+    hx: 0.29,
+    hy: 0.29,
+    weldBreak: WELD_BREAK_BALLAST,
+    blastBreak: BLAST_BREAK_BALLAST,
+  },
+  glass: {
+    kind: "glass",
+    nameKey: "part.glass.name",
+    hintKey: "part.glass.hint",
+    mass: 0.55,
+    hx: 0.29,
+    hy: 0.29,
+    weldBreak: WELD_BREAK_GLASS,
+    blastBreak: BLAST_BREAK_GLASS,
   },
   wheel: {
     kind: "wheel",
@@ -247,6 +295,25 @@ const ENGINE_ICON = (body: string, cylinder: string, extra = "") => `<svg class=
   </svg>`;
 
 export const PART_ICONS: Record<PartKind, string> = {
+  metal: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M7 5.5h26a1.5 1.5 0 0 1 1.5 1.5v26a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 33V7A1.5 1.5 0 0 1 7 5.5Z" fill="#9aa3a0" stroke="currentColor" stroke-width="2.4"/>
+    <path d="M10 10h20v20H10z" fill="#b9c0bc" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M10 20h20M20 10v20" stroke="currentColor" stroke-width="1.3" opacity=".45"/>
+    <circle cx="8.4" cy="8.4" r="1.1" fill="currentColor"/><circle cx="31.6" cy="8.4" r="1.1" fill="currentColor"/>
+    <circle cx="8.4" cy="31.6" r="1.1" fill="currentColor"/><circle cx="31.6" cy="31.6" r="1.1" fill="currentColor"/>
+  </svg>`,
+  ballast: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M7 5.5h26a1.5 1.5 0 0 1 1.5 1.5v26a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 33V7A1.5 1.5 0 0 1 7 5.5Z" fill="#5b503f" stroke="currentColor" stroke-width="2.4"/>
+    <path d="M10 10h20v20H10z" fill="#6f624c" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M13 27l14-14M13 20l7-7M20 27l7-7" stroke="currentColor" stroke-width="1.5" opacity=".5"/>
+    <path d="M16 15h8l-4 7z" fill="currentColor" opacity=".7"/>
+  </svg>`,
+  glass: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M7 5.5h26a1.5 1.5 0 0 1 1.5 1.5v26a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 33V7A1.5 1.5 0 0 1 7 5.5Z" fill="#c7e0da" stroke="currentColor" stroke-width="2.4"/>
+    <path d="M11 11h18v18H11z" fill="#e6f2ee" stroke="currentColor" stroke-width="1.4"/>
+    <path d="M13 26l9-9M13 19l5-5" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+    <path d="M20 11v18M11 20h18" stroke="currentColor" stroke-width="1" opacity=".25"/>
+  </svg>`,
   frame: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
     <path d="M8 5.5h24a2.5 2.5 0 0 1 2.5 2.5v24a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 32V8A2.5 2.5 0 0 1 8 5.5Z" fill="var(--wood)" stroke="currentColor" stroke-width="2.4"/>
     <path d="M10.5 10.5h19v19h-19z" fill="var(--paper)" stroke="currentColor" stroke-width="1.8"/>

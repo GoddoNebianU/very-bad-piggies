@@ -53,7 +53,7 @@ import {
   springReleaseImpulse,
   springPotential,
 } from "./devices";
-import { isDeviceKind, isEngineKind, PARTS, type PartKind } from "./parts";
+import { isDeviceKind, isEngineKind, isStructureKind, PARTS, type PartKind } from "./parts";
 import type { PlacedPart } from "./levels";
 
 export { GRAVITY } from "./aero";
@@ -255,18 +255,18 @@ export interface Vehicle {
 }
 
 export function findSeat(parts: PlacedPart[]): PlacedPart | null {
-  const frames = parts.filter((p) => p.kind === "frame");
-  if (!frames.length) return null;
+  const structures = parts.filter((p) => isStructureKind(p.kind));
+  if (!structures.length) return null;
   const taken = new Set(parts.map((p) => `${p.col},${p.row}`));
   const devices = new Set(
     parts.filter((p) => isDeviceKind(p.kind)).map((p) => `${p.col},${p.row}`),
   );
-  const open = frames.filter(
+  const open = structures.filter(
     (f) => !taken.has(`${f.col},${f.row - 1}`) && !devices.has(`${f.col},${f.row}`),
   );
-  const clearTop = frames.filter((f) => !taken.has(`${f.col},${f.row - 1}`));
-  const pool = open.length ? open : clearTop.length ? clearTop : frames;
-  const avgCol = frames.reduce((sum, f) => sum + f.col, 0) / frames.length;
+  const clearTop = structures.filter((f) => !taken.has(`${f.col},${f.row - 1}`));
+  const pool = open.length ? open : clearTop.length ? clearTop : structures;
+  const avgCol = structures.reduce((sum, f) => sum + f.col, 0) / structures.length;
   return [...pool].sort(
     (a, b) => Math.abs(a.col - avgCol) - Math.abs(b.col - avgCol) || a.row - b.row,
   )[0];
@@ -390,7 +390,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
       const area = 4 * shape.hx * shape.hy;
       body.createFixture(Box(shape.hx, shape.hy, Vec2(0, 0), (-part.quarter * Math.PI) / 2), {
         density: bodyMass / Math.max(0.0001, area),
-        friction: part.kind === "frame" ? 0.82 : 0.7,
+        friction: isStructureKind(part.kind) ? 0.82 : 0.7,
         restitution: 0.01,
       });
     } else {
@@ -461,7 +461,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   const primaryInCell = (col: number, row: number): LocalPart | undefined => {
     const list = cellParts.get(`${col},${row}`);
     if (!list || !list.length) return undefined;
-    return list.find((part) => part.kind === "frame") ?? list[0];
+    return list.find((part) => isStructureKind(part.kind)) ?? list[0];
   };
 
   const wheelJoints: RevoluteJoint[] = [];
@@ -484,7 +484,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
       const candidate = primaryInCell(col, row);
       if (candidate?.body) {
         mount = candidate;
-        if (candidate.kind === "frame") break;
+        if (isStructureKind(candidate.kind)) break;
       }
     }
     if (mount?.body) {
@@ -509,7 +509,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
       const candidate = primaryInCell(col, row);
       if (candidate?.body) {
         mount = candidate;
-        if (candidate.kind === "frame") break;
+        if (isStructureKind(candidate.kind)) break;
       }
     }
     if (!mount?.body) {
@@ -629,7 +629,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   // Two parts sharing one cell (an engine inside a frame) weld at the centre.
   for (const list of cellParts.values()) {
     if (list.length < 2) continue;
-    const primary = list.find((part) => part.kind === "frame") ?? list[0];
+    const primary = list.find((part) => isStructureKind(part.kind)) ?? list[0];
     for (const part of list) {
       if (part === primary) continue;
       if (part.kind === "wheel" || part.kind === "balloon" || part.kind === "rope") continue;
@@ -698,8 +698,8 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     };
   }
 
-  const frames = localParts.filter((part) => part.kind === "frame" && part.body);
-  const root = (frames.length ? frames : localParts.filter((part) => part.body)).sort(
+  const structures = localParts.filter((part) => isStructureKind(part.kind) && part.body);
+  const root = (structures.length ? structures : localParts.filter((part) => part.body)).sort(
     (a, b) => (b.body?.getMass() ?? 0) - (a.body?.getMass() ?? 0),
   )[0]?.body;
   if (!root) throw new Error("vehicle has no body");
@@ -1048,7 +1048,7 @@ function refreshTopology(vehicle: Vehicle): void {
   const owners = vehicle.bodyOwners;
   if (!vehicle.body.isDynamic()) {
     const replacement = vehicle.parts
-      .filter((part) => part.body && !part.destroyed && part.kind === "frame")
+      .filter((part) => part.body && !part.destroyed && isStructureKind(part.kind))
       .sort((a, b) => (b.body?.getMass() ?? 0) - (a.body?.getMass() ?? 0))[0];
     if (replacement?.body) {
       vehicle.body = replacement.body;

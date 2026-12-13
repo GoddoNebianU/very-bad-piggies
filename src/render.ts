@@ -3,7 +3,13 @@ import { t } from "./i18n";
 import type { Level, PlacedPart } from "./levels";
 import { GRID_COLS, GRID_ROWS } from "./levels";
 import { CELL, Terrain, findSeat, type AeroTelemetry, type Vehicle } from "./physics";
-import { isDeviceKind, isEngineKind, isTopMountedKind, type PartKind } from "./parts";
+import {
+  isDeviceKind,
+  isEngineKind,
+  isStructureKind,
+  isTopMountedKind,
+  type PartKind,
+} from "./parts";
 
 export interface Insets {
   top: number;
@@ -73,6 +79,12 @@ const C = {
   paper3: "#e3d3b4",
   wood: "#c88f4f",
   wood2: "#9c682f",
+  steel: "#9aa3a0",
+  steel2: "#6e7874",
+  ballast: "#5b503f",
+  ballast2: "#3f372c",
+  glass: "#c7e0da",
+  glass2: "#e6f2ee",
   moss: "#7fa63f",
   moss2: "#557425",
   tomato: "#b8432c",
@@ -208,6 +220,141 @@ function drawFrame(ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
     ctx.strokeStyle = C.ink;
     ctx.stroke();
   }
+  ctx.restore();
+}
+
+function drawMetal(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const w = size * 0.92;
+  const line = Math.max(1.2, size * 0.042);
+  const radius = size * 0.05;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - w / 2, w, w, radius);
+  ctx.fillStyle = C.steel;
+  ctx.fill();
+  ctx.lineWidth = line;
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+
+  const inset = w * 0.17;
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2 + inset, y - w / 2 + inset, w - inset * 2, w - inset * 2, radius * 0.6);
+  ctx.fillStyle = C.steel2;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(44, 36, 27, 0.5)";
+  ctx.lineWidth = Math.max(1, size * 0.022);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(246, 238, 219, 0.5)";
+  ctx.lineWidth = Math.max(1, size * 0.02);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.4, y - w * 0.36);
+  ctx.lineTo(x - w * 0.36, y + w * 0.4);
+  ctx.moveTo(x + w * 0.3, y - w * 0.4);
+  ctx.lineTo(x + w * 0.34, y + w * 0.36);
+  ctx.stroke();
+
+  ctx.fillStyle = C.ink;
+  const rivet = Math.max(1, size * 0.03);
+  for (const [nx, ny] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(x + nx * w * 0.34, y + ny * w * 0.34, rivet, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBallast(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const w = size * 0.92;
+  const line = Math.max(1.2, size * 0.042);
+  const radius = size * 0.06;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - w / 2, w, w, radius);
+  ctx.fillStyle = C.ballast;
+  ctx.fill();
+  ctx.clip();
+  ctx.strokeStyle = "rgba(246, 238, 219, 0.18)";
+  ctx.lineWidth = Math.max(1, size * 0.028);
+  for (let offset = -w; offset <= w; offset += w * 0.22) {
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2 + offset, y + w / 2);
+    ctx.lineTo(x - w / 2 + offset + w, y - w / 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - w / 2, w, w, radius);
+  ctx.lineWidth = line;
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2 + w * 0.12, y - w / 2 + w * 0.12, w * 0.76, w * 0.76, radius * 0.6);
+  ctx.strokeStyle = "rgba(246, 238, 219, 0.32)";
+  ctx.lineWidth = Math.max(1, size * 0.022);
+  ctx.stroke();
+  ctx.fillStyle = C.ballast2;
+  const lug = size * 0.07;
+  for (const [nx, ny] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(x + nx * w * 0.3, y + ny * w * 0.3, lug, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = Math.max(1, size * 0.02);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGlassBlock(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const w = size * 0.92;
+  const line = Math.max(1.2, size * 0.036);
+  const radius = size * 0.045;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - w / 2, w, w, radius);
+  ctx.fillStyle = C.glass;
+  ctx.fill();
+  ctx.lineWidth = line;
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2 + w * 0.1, y - w / 2 + w * 0.1, w * 0.8, w * 0.8, radius * 0.5);
+  ctx.fillStyle = C.glass2;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(44, 36, 27, 0.35)";
+  ctx.lineWidth = Math.max(1, size * 0.018);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+  ctx.lineWidth = Math.max(1.2, size * 0.045);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.26, y + w * 0.16);
+  ctx.lineTo(x + w * 0.1, y - w * 0.3);
+  ctx.moveTo(x - w * 0.3, y + w * 0.32);
+  ctx.lineTo(x - w * 0.12, y + w * 0.14);
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(44, 36, 27, 0.22)";
+  ctx.lineWidth = Math.max(1, size * 0.016);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.08, y - w * 0.4);
+  ctx.lineTo(x - w * 0.02, y + w * 0.4);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -897,6 +1044,9 @@ function drawPart(
   ctx.translate(x, y);
   ctx.rotate((-quarter * Math.PI) / 2);
   if (kind === "frame") drawFrame(ctx, 0, 0, s);
+  else if (kind === "metal") drawMetal(ctx, 0, 0, s);
+  else if (kind === "ballast") drawBallast(ctx, 0, 0, s);
+  else if (kind === "glass") drawGlassBlock(ctx, 0, 0, s);
   else if (kind === "engineSmall") drawEngine(ctx, 0, 0, s, "small");
   else if (kind === "engine") drawEngine(ctx, 0, 0, s, "medium");
   else if (kind === "engineBig") drawEngine(ctx, 0, 0, s, "big");
@@ -1149,8 +1299,9 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
   let hoverValid = false;
   let hoverLabel = "";
   if (hoverCell) {
-    const frameHere = view.parts.find(
-      (part) => part.kind === "frame" && part.col === hoverCell.col && part.row === hoverCell.row,
+    const structureHere = view.parts.find(
+      (part) =>
+        isStructureKind(part.kind) && part.col === hoverCell.col && part.row === hoverCell.row,
     );
     const engineHere = view.parts.find(
       (part) => isEngineKind(part.kind) && part.col === hoverCell.col && part.row === hoverCell.row,
@@ -1173,30 +1324,35 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
         part.col === hoverCell.col &&
         part.row === hoverCell.row,
     );
-    const adjacentFrame = view.parts.some(
+    const adjacentStructure = view.parts.some(
       (part) =>
-        part.kind === "frame" &&
+        isStructureKind(part.kind) &&
         Math.abs(part.col - hoverCell.col) + Math.abs(part.row - hoverCell.row) === 1,
     );
-    const frameBelow = view.parts.some(
-      (part) => part.kind === "frame" && part.col === hoverCell.col && part.row === hoverCell.row + 1,
+    const structureBelow = view.parts.some(
+      (part) =>
+        isStructureKind(part.kind) &&
+        part.col === hoverCell.col &&
+        part.row === hoverCell.row + 1,
     );
-    const hasPart = Boolean(frameHere || engineHere || topHere || wheelHere || rocketHere || gearHere);
+    const hasPart = Boolean(
+      structureHere || engineHere || topHere || wheelHere || rocketHere || gearHere,
+    );
     const selected = view.selected;
 
     if (!selected) {
       hoverValid = !hasPart;
       hoverLabel = hasPart ? t("render.takeBack") : "";
-    } else if (selected === "frame") {
+    } else if (isStructureKind(selected)) {
       hoverValid = !hasPart;
       hoverLabel = hasPart ? t("render.takeBack") : "";
     } else if (isEngineKind(selected)) {
-      hoverValid = Boolean(frameHere) && !engineHere;
+      hoverValid = Boolean(structureHere) && !engineHere;
       hoverLabel = engineHere
         ? t("render.takeBack")
         : topHere || wheelHere || rocketHere
           ? t("render.engineInside")
-          : frameHere
+          : structureHere
             ? ""
             : t("render.placeFrame");
     } else if (
@@ -1206,24 +1362,24 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
       selected === "spring" ||
       selected === "detacher"
     ) {
-      hoverValid = !hasPart && adjacentFrame;
-      hoverLabel = frameHere || engineHere
+      hoverValid = !hasPart && adjacentStructure;
+      hoverLabel = structureHere || engineHere
         ? t("render.notInside")
         : hasPart
           ? t("render.takeBack")
-          : adjacentFrame
+          : adjacentStructure
             ? ""
             : t("render.clipFrame");
     } else if (selected === "rope") {
       hoverValid = hasPart;
       hoverLabel = hasPart ? "" : t("render.ropeAnchor");
     } else {
-      hoverValid = !hasPart && Boolean(frameBelow) && !frameHere;
-      hoverLabel = frameHere || engineHere
+      hoverValid = !hasPart && Boolean(structureBelow) && !structureHere;
+      hoverLabel = structureHere || engineHere
         ? t("render.mountTop")
         : hasPart
           ? t("render.takeBack")
-          : !frameBelow
+          : !structureBelow
             ? t("render.needTop")
             : "";
     }
@@ -1256,7 +1412,7 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
 
   const ordered = [...view.parts].sort((a, b) => {
     const rank = (kind: PartKind) =>
-      kind === "frame" ? 0 : isEngineKind(kind) ? 1 : kind === "wheel" ? 2 : 3;
+      isStructureKind(kind) ? 0 : isEngineKind(kind) ? 1 : kind === "wheel" ? 2 : 3;
     return rank(a.kind) - rank(b.kind) || a.row - b.row || a.col - b.col;
   });
   const cellCentre = (col: number, row: number) => ({
@@ -1614,7 +1770,7 @@ export function drawWorld(
   const cellPx = CELL * zoom;
   const ordered = [...vehicle.parts].sort((a, b) => {
     const rank = (kind: PartKind) =>
-      kind === "frame" ? 0 : isEngineKind(kind) ? 1 : kind === "wheel" ? 2 : 3;
+      isStructureKind(kind) ? 0 : isEngineKind(kind) ? 1 : kind === "wheel" ? 2 : 3;
     return rank(a.kind) - rank(b.kind);
   });
   const firing = view.rocketOn && !view.won;

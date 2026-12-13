@@ -6,6 +6,7 @@ import {
   CATEGORY_ORDER,
   isDeviceKind,
   isEngineKind,
+  isStructureKind,
   isTopMountedKind,
   PARTS,
   PART_CATEGORY,
@@ -184,8 +185,10 @@ const remaining = (kind: PartKind) => {
 
 const cellKey = (col: number, row: number) => `${col},${row}`;
 
-const frameAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => part.kind === "frame" && part.col === cell.col && part.row === cell.row);
+const structureAt = (cell: { col: number; row: number }) =>
+  parts.find(
+    (part) => isStructureKind(part.kind) && part.col === cell.col && part.row === cell.row,
+  );
 
 const engineAt = (cell: { col: number; row: number }) =>
   parts.find((part) => isEngineKind(part.kind) && part.col === cell.col && part.row === cell.row);
@@ -215,19 +218,21 @@ const ropeAt = (cell: { col: number; row: number }) =>
         (part.linkCol === cell.col && part.linkRow === cell.row)),
   );
 
-const adjacentFrame = (cell: { col: number; row: number }, frames = new Set(
-  parts.filter((part) => part.kind === "frame").map((part) => cellKey(part.col, part.row)),
+const adjacentStructure = (cell: { col: number; row: number }, structures = new Set(
+  parts.filter((part) => isStructureKind(part.kind)).map((part) => cellKey(part.col, part.row)),
 )) =>
   [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) =>
-    frames.has(cellKey(cell.col + dx, cell.row + dy)),
+    structures.has(cellKey(cell.col + dx, cell.row + dy)),
   );
 
-const frameBelow = (cell: { col: number; row: number }) =>
-  parts.some((part) => part.kind === "frame" && part.col === cell.col && part.row === cell.row + 1);
+const structureBelow = (cell: { col: number; row: number }) =>
+  parts.some(
+    (part) => isStructureKind(part.kind) && part.col === cell.col && part.row === cell.row + 1,
+  );
 
 const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
-  const frames: PlacedPart[] = [];
-  const frameCells = new Set<string>();
+  const structures: PlacedPart[] = [];
+  const structureCells = new Set<string>();
   const wheels: PlacedPart[] = [];
   const wheelCells = new Set<string>();
   const engines: PlacedPart[] = [];
@@ -238,11 +243,11 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
   const occupied = new Set<string>();
 
   for (const part of input) {
-    if (part.kind === "frame") {
+    if (isStructureKind(part.kind)) {
       const key = cellKey(part.col, part.row);
-      if (frameCells.has(key)) continue;
-      frameCells.add(key);
-      frames.push({ ...part, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
+      if (structureCells.has(key)) continue;
+      structureCells.add(key);
+      structures.push({ ...part, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
     } else if (part.kind === "wheel") {
       const key = cellKey(part.col, part.row);
       if (wheelCells.has(key)) continue;
@@ -259,13 +264,13 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
     }
   }
 
-  const result: PlacedPart[] = [...frames];
+  const result: PlacedPart[] = [...structures];
 
   for (const engine of engines) {
     let col = engine.col;
     let row = engine.row;
-    if (!frameCells.has(cellKey(col, row))) {
-      if (frameCells.has(cellKey(col, row + 1))) row += 1;
+    if (!structureCells.has(cellKey(col, row))) {
+      if (structureCells.has(cellKey(col, row + 1))) row += 1;
       else continue;
     }
     const key = cellKey(col, row);
@@ -277,17 +282,17 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
   for (const part of top) {
     let col = part.col;
     let row = part.row;
-    if (!frameCells.has(cellKey(col, row + 1))) {
-      if (frameCells.has(cellKey(col, row))) {
+    if (!structureCells.has(cellKey(col, row + 1))) {
+      if (structureCells.has(cellKey(col, row))) {
         const above = cellKey(col, row - 1);
-        if (frameCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
+        if (structureCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
         row -= 1;
       } else {
         continue;
       }
     }
     const key = cellKey(col, row);
-    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
     occupied.add(key);
     result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
   }
@@ -295,22 +300,22 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
   for (const part of rockets) {
     let col = part.col;
     let row = part.row;
-    if (frameCells.has(cellKey(col, row))) {
+    if (structureCells.has(cellKey(col, row))) {
       const above = cellKey(col, row - 1);
-      if (frameCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
+      if (structureCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
       row -= 1;
     }
     const key = cellKey(col, row);
-    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
-    if (!adjacentFrame({ col, row }, frameCells)) continue;
+    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    if (!adjacentStructure({ col, row }, structureCells)) continue;
     occupied.add(key);
     result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
   }
 
   for (const wheel of wheels) {
     const key = cellKey(wheel.col, wheel.row);
-    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
-    if (!adjacentFrame(wheel, frameCells)) continue;
+    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    if (!adjacentStructure(wheel, structureCells)) continue;
     occupied.add(key);
     result.push(wheel);
   }
@@ -643,8 +648,8 @@ const updateBuildTip = () => {
     return;
   }
   const deg = ROT_LABELS[placementRot] ?? "0°";
-  if (kind === "frame") {
-    buildTip.textContent = t("build.tipFrame");
+  if (isStructureKind(kind)) {
+    buildTip.textContent = t(PARTS[kind].hintKey);
     return;
   }
   if (kind === "wheel") {
@@ -828,12 +833,12 @@ const backToWorkshop = () => {
 };
 
 const validateBuild = (): boolean => {
-  const frames = parts.filter((part) => part.kind === "frame");
+  const structures = parts.filter((part) => isStructureKind(part.kind));
   if (parts.length === 0) {
     toast(t("toast.empty"));
     return false;
   }
-  if (!frames.length) {
+  if (!structures.length) {
     toast(t("toast.noFrame"));
     return false;
   }
@@ -845,7 +850,7 @@ const validateBuild = (): boolean => {
     return false;
   }
   for (const engine of parts.filter((part) => isEngineKind(part.kind))) {
-    if (!frameAt(engine)) {
+    if (!structureAt(engine)) {
       toast(t("toast.engineInside", { name: partName(engine.kind) }));
       return false;
     }
@@ -858,7 +863,7 @@ const validateBuild = (): boolean => {
     }
   }
   for (const top of parts.filter((part) => isTopMountedKind(part.kind))) {
-    if (frameAt(top) || !frameBelow(top)) {
+    if (structureAt(top) || !structureBelow(top)) {
       toast(t("toast.topOutside", { name: partName(top.kind) }));
       return false;
     }
@@ -870,7 +875,7 @@ const validateBuild = (): boolean => {
       part.kind === "spring" ||
       part.kind === "detacher",
   )) {
-    if (frameAt(rocket) || !adjacentFrame(rocket)) {
+    if (structureAt(rocket) || !adjacentStructure(rocket)) {
       toast(t("toast.gearEdge", { name: partName(rocket.kind) }));
       return false;
     }
@@ -884,7 +889,7 @@ const validateBuild = (): boolean => {
     }
   }
   for (const wheel of parts.filter((part) => part.kind === "wheel")) {
-    if (frameAt(wheel) || !adjacentFrame(wheel)) {
+    if (structureAt(wheel) || !adjacentStructure(wheel)) {
       toast(t("toast.wheelEdge"));
       return false;
     }
@@ -1412,7 +1417,7 @@ const addPart = (
 };
 
 const placeAt = (cell: { col: number; row: number }) => {
-  const frame = frameAt(cell);
+  const structure = structureAt(cell);
   const engine = engineAt(cell);
   const top = topAt(cell);
   const wheel = wheelAt(cell);
@@ -1421,7 +1426,7 @@ const placeAt = (cell: { col: number; row: number }) => {
   const rope = ropeAt(cell);
 
   if (!selected) {
-    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? frame ?? rope;
+    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? structure ?? rope;
     if (!existing) {
       toast(t("toast.pickFirst"));
       return;
@@ -1437,7 +1442,7 @@ const placeAt = (cell: { col: number; row: number }) => {
 
   const kind = selected;
   if (kind === "rope") {
-    const anchorPart = frame ?? engine ?? top ?? wheel ?? rocket ?? gear;
+    const anchorPart = structure ?? engine ?? top ?? wheel ?? rocket ?? gear;
     if (!anchorPart) {
       toast(t("toast.ropeAnchor"));
       return;
@@ -1484,13 +1489,13 @@ const placeAt = (cell: { col: number; row: number }) => {
     return;
   }
 
-  if (kind === "frame") {
-    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? frame;
+  if (isStructureKind(kind)) {
+    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? structure;
     if (existing) {
       removePart(existing);
       return;
     }
-    addPart("frame", cell);
+    addPart(kind, cell);
     return;
   }
 
@@ -1503,7 +1508,7 @@ const placeAt = (cell: { col: number; row: number }) => {
       toast(t("toast.engineTakeBack"));
       return;
     }
-    if (!frame) {
+    if (!structure) {
       toast(t("toast.mustInside", { name: partName(kind) }));
       return;
     }
@@ -1516,11 +1521,11 @@ const placeAt = (cell: { col: number; row: number }) => {
       removePart(wheel ?? rocket ?? gear ?? top!);
       return;
     }
-    if (frame || engine) {
+    if (structure || engine) {
       toast(t("toast.notInside", { name: partName(kind) }));
       return;
     }
-    if (!adjacentFrame(cell)) {
+    if (!adjacentStructure(cell)) {
       toast(t("toast.clipOutside", { name: partName(kind) }));
       return;
     }
@@ -1533,11 +1538,11 @@ const placeAt = (cell: { col: number; row: number }) => {
       removePart(top ?? wheel ?? rocket ?? gear!);
       return;
     }
-    if (frame || engine) {
+    if (structure || engine) {
       toast(t("toast.topNotInside", { name: partName(kind) }));
       return;
     }
-    if (!frameBelow(cell)) {
+    if (!structureBelow(cell)) {
       toast(t("toast.mountTop", { name: partName(kind) }));
       return;
     }

@@ -9,14 +9,14 @@
 [![planck.js](https://img.shields.io/badge/planck.js-1.5-4B5563)](https://piqnt.com/planck.js/)
 [![Canvas 2D](https://img.shields.io/badge/Canvas-2D-E34F26)](https://developer.mozilla.org/docs/Web/API/Canvas_API)
 
-A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt wood frames, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. Four handcrafted levels track your best stars, and every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
+A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. Five handcrafted levels track your best stars, and every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
 
 ![Level select](screenshots/menu.png)
 
 ## Features
 
-- **Four handcrafted levels** — Mud Run, Gap Delivery, Summit Cake, Flight Slope, each with its own terrain, stars, and recommended blueprint. Clearing a level unlocks the next.
-- **Ten parts in four categories** — frame, power, aero, and gadgets. Engines fit inside hollow frames; wheels and rockets clip to frame edges; balloons, umbrellas, wings, and tails mount on top. Parts rotate in 90° steps.
+- **Five handcrafted levels** — Mud Run, Gap Delivery, Summit Cake, Flight Slope, and Sky Route, each with its own terrain, stars, and recommended blueprint. Clearing a level unlocks the next.
+- **Seventeen part kinds in four categories** — structure, power, aero, and gadgets. Wood, metal, ballast, and glass cells trade mass against weld strength and blast resistance; engines fit inside hollow cells; wheels and rockets clip to cell edges; balloons, umbrellas, wings, and tails mount on top. Parts rotate in 90° steps.
 - **Real rigid-body physics** — planck.js (a Box2D port) runs at a fixed 60Hz step. Engine torque drives the wheels, balloons pull upward, rockets give a short burn, wings trade speed for lift and drag, umbrellas catch air, and tails steady the nose. Total mass, center of gravity, and wheelbase all change the result.
 - **Recommended blueprints** — every level ships with a drivable layout. "Use blueprint" lays it out in one click; tweak it afterwards.
 - **Three stars and best scores** — stars are collected by proximity to the cart or the pig; the best count is stored in `localStorage` and shown on level cards and the HUD.
@@ -120,7 +120,7 @@ Latest measured results:
 │   ├── aero.ts         # Air density, balloons, airfoils, drag, thrust constants
 │   ├── physics.ts      # planck.js world, terrain sampling, vehicle assembly, stepping
 │   ├── render.ts       # Canvas 2D scene, cart, terrain, particles, build view
-│   ├── levels.ts       # Four levels: terrain, stars, inventory, blueprints
+│   ├── levels.ts       # Five levels: terrain, stars, inventory, blueprints
 │   ├── parts.ts        # Part definitions, categories, mass, icons
 │   ├── audio.ts        # WebAudio synthesis and engine sound
 │   └── style.css       # Design tokens, layout, responsive rules, motion
