@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f2e7cf" />
     <meta
       name="description"
-      content="捣蛋猪造车记：拼木板、装轮子、点火箭，把绿皮猪送到蛋糕前的网页物理小游戏。"
+      data-i18n-content="meta.description"
+      content="Bad Piggies Workshop: bolt planks, wheels, engines, and rockets into a cart and bounce the green pig over hills to the cake in this browser physics game."
     />
-    <title>捣蛋猪 · 造车记</title>
+    <title data-i18n="meta.title">Bad Piggies · Workshop</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -16,15 +17,20 @@
       <canvas
         id="stage"
         tabindex="0"
-        aria-label="捣蛋猪造车场。建造时可以点零件再点格子，也可以选中零件后用方向键移动格子光标、回车放置。试跑时用左右方向键或屏幕按钮控制车速，空格点燃火箭。"
+        aria-label="Bad Piggies workshop. In build mode, pick a part and tap a cell, or move the cell cursor with the arrow keys and press Enter to place. In a test run, use the left and right arrow keys or the on-screen buttons to control speed, and press Space to fire a rocket."
+        data-i18n-aria="canvas.aria"
       ></canvas>
 
       <header class="topbar">
-        <div class="brand" aria-label="捣蛋猪造车记">
-          <span class="brand-zh">捣蛋猪</span>
-          <span class="brand-sub">造车记</span>
+        <div class="brand" aria-label="Bad Piggies" data-i18n-aria="brand.name">
+          <span class="brand-zh" data-i18n="logo.main">Bad Piggies</span>
+          <span class="brand-sub" data-i18n="logo.sub">Workshop</span>
         </div>
         <div class="topbar-actions">
+          <div class="lang-switch" role="group" aria-label="Language" data-i18n-aria="lang.aria">
+            <button class="lang-btn" type="button" data-lang="en" aria-pressed="true">EN</button>
+            <button class="lang-btn" type="button" data-lang="zh" aria-pressed="false">中文</button>
+          </div>
           <button class="btn btn-quiet sound-btn" id="soundBtn" type="button" aria-pressed="true">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -35,61 +41,61 @@
               />
               <path id="soundWave" d="M15.4 8.4a5.2 5.2 0 0 1 0 7.2M18.1 5.8a8.8 8.8 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <span id="soundLabel">音效：开</span>
+            <span id="soundLabel">Sound: on</span>
           </button>
-          <button class="btn btn-quiet" id="menuBtn" type="button" hidden>关卡选择</button>
+          <button class="btn btn-quiet" id="menuBtn" type="button" hidden data-i18n="menu.label">Levels</button>
         </div>
       </header>
 
       <main id="menuScreen" class="menu-screen" aria-labelledby="gameTitle">
         <div class="menu-inner">
           <section class="title-sheet">
-            <p class="eyebrow">拼装 · 试跑 · 翻车 · 再改一版</p>
+            <p class="eyebrow" data-i18n="menu.eyebrow">Build · Test · Crash · Rebuild</p>
             <h1 class="logo" id="gameTitle">
-              <span class="logo-zh">捣蛋猪</span>
-              <span class="logo-en">造车记</span>
+              <span class="logo-zh" data-i18n="logo.main">Bad Piggies</span>
+              <span class="logo-en" data-i18n="logo.sub">Workshop</span>
             </h1>
-            <p class="lede">
-              几块木板，两个轮子，一只急着吃蛋糕的绿皮猪。把零件拼成一辆不会散架的车，冲过土坡和沟壑。
+            <p class="lede" data-i18n="menu.lede">
+              A few planks, two wheels, and one pig in a hurry for cake. Bolt the parts into a cart that holds together and send it over the hills and gullies.
             </p>
             <dl class="howto">
               <div>
-                <dt>建造</dt>
-                <dd>零件分骨架、动力、飞行、装置。引擎塞进空心木框，轮子和火箭贴框边，机翼、尾翼、气球和雨伞装框顶。按 R 或转向按钮调整朝向。</dd>
+                <dt data-i18n="menu.buildTerm">Build</dt>
+                <dd data-i18n="menu.buildDef">Parts come as frame, power, aero, and gadgets. Drop an engine inside a hollow frame, clip wheels and rockets to a frame edge, and mount wings, tails, balloons, and umbrellas on top. Press R or the rotate button to turn a part.</dd>
               </div>
               <div>
-                <dt>试跑</dt>
-                <dd>发动机自动给油。方向键或按钮加减速，空格点火。组件按钮可以随时开关部件。</dd>
+                <dt data-i18n="menu.runTerm">Test run</dt>
+                <dd data-i18n="menu.runDef">The engine feeds itself throttle. Use the arrow keys or on-screen buttons to speed up or slow down, and press Space to fire a rocket. The parts button toggles gadgets at any time.</dd>
               </div>
               <div>
-                <dt>目标</dt>
-                <dd>把猪送到蛋糕前。路上三颗星，能捡就捡。</dd>
+                <dt data-i18n="menu.goalTerm">Goal</dt>
+                <dd data-i18n="menu.goalDef">Get the pig to the cake. Three stars wait along the way; grab what you can.</dd>
               </div>
             </dl>
           </section>
 
           <section class="deck" aria-labelledby="deckTitle">
             <div class="deck-head">
-              <h2 id="deckTitle">挑一关开工</h2>
-              <p id="deckNote">最好成绩记在这台设备里</p>
+              <h2 id="deckTitle" data-i18n="menu.deckTitle">Pick a level</h2>
+              <p id="deckNote" data-i18n="menu.deckNote">Best results are saved on this device</p>
             </div>
             <div class="level-deck" id="levelDeck"></div>
           </section>
         </div>
-        <footer class="menu-foot">
-          网页复刻练习，致敬 Rovio 的 Bad Piggies。画面与音效均由代码生成。
+        <footer class="menu-foot" data-i18n="menu.footnote">
+          A web remake made for practice, in tribute to Rovio's Bad Piggies. Art and sound are generated in code.
         </footer>
       </main>
 
-      <section class="hud" id="hud" aria-label="关卡状态" hidden>
+      <section class="hud" id="hud" aria-label="Level status" data-i18n-aria="hud.aria" hidden>
         <div class="hud-card">
           <span class="hud-num" id="hudNum">01</span>
           <div class="hud-copy">
-            <strong id="hudName">泥地试车</strong>
-            <span id="hudGoal">把猪送到蛋糕前</span>
+            <strong id="hudName">Mud Run</strong>
+            <span id="hudGoal">Cake · 3 stars</span>
           </div>
           <div class="hud-readout">
-            <span class="star-row" id="hudStars" role="img" aria-label="已捡星星 0/3"></span>
+            <span class="star-row" id="hudStars" role="img" aria-label="Stars collected 0/3"></span>
             <span class="timer" id="hudTimer">00:00</span>
           </div>
         </div>
@@ -98,52 +104,52 @@
         </div>
       </section>
 
-      <section class="dock build-dock" id="buildDock" aria-label="零件箱与建造操作" hidden>
+      <section class="dock build-dock" id="buildDock" aria-label="Parts box and build actions" data-i18n-aria="build.aria" hidden>
         <div class="inventory-panel">
           <div class="palette-head">
-            <p class="dock-label">零件箱 <span id="buildTip">先选零件，再点工作台上的格子</span></p>
-            <button class="rotate-btn" id="rotateBtn" type="button" aria-label="旋转零件朝向，当前 0 度" title="旋转零件朝向（R）" disabled>
+            <p class="dock-label"><span data-i18n="build.partsTitle">Parts box</span> <span id="buildTip" data-i18n="build.tipDefault">Pick a part, then tap a cell on the bench</span></p>
+            <button class="rotate-btn" id="rotateBtn" type="button" aria-label="Rotate part direction, currently 0 degrees" data-i18n-aria="build.rotateAria" title="Rotate part (R)" data-i18n-title="build.rotateTitle" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-1.9 6.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span id="rotateLabel">0°</span>
             </button>
           </div>
-          <div class="part-tabs" id="partTabs" role="group" aria-label="零件分类"></div>
-          <div class="inventory" id="inventory" role="group" aria-label="可用零件"></div>
+          <div class="part-tabs" id="partTabs" role="group" aria-label="Part categories" data-i18n-aria="build.tabsAria"></div>
+          <div class="inventory" id="inventory" role="group" aria-label="Available parts" data-i18n-aria="build.inventoryAria"></div>
         </div>
         <div class="dock-actions">
-          <button class="btn btn-quiet" id="clearBtn" type="button">清空</button>
-          <button class="btn btn-quiet" id="blueprintBtn" type="button" title="清空现有零件，换成推荐图纸">套用图纸</button>
-          <button class="btn btn-primary" id="launchBtn" type="button">试跑</button>
+          <button class="btn btn-quiet" id="clearBtn" type="button" data-i18n="build.clear">Clear</button>
+          <button class="btn btn-quiet" id="blueprintBtn" type="button" title="Clear current parts and load the recommended blueprint" data-i18n-title="build.blueprintTitle" data-i18n="build.blueprint">Use blueprint</button>
+          <button class="btn btn-primary" id="launchBtn" type="button" data-i18n="build.launch">Test run</button>
         </div>
       </section>
 
-      <section class="dock run-dock" id="runDock" aria-label="试跑操作" hidden>
-        <div class="drive-controls" role="group" aria-label="车速控制">
-          <button class="drive-btn" type="button" data-drive="-1" aria-label="减速和倒车">
+      <section class="dock run-dock" id="runDock" aria-label="Test run controls" data-i18n-aria="run.aria" hidden>
+        <div class="drive-controls" role="group" aria-label="Speed controls" data-i18n-aria="run.driveAria">
+          <button class="drive-btn" type="button" data-drive="-1" aria-label="Slow down and reverse" data-i18n-aria="run.decel">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5 7 12l8.5 7z" fill="currentColor" /></svg>
           </button>
-          <button class="drive-btn" type="button" data-drive="1" aria-label="加速">
+          <button class="drive-btn" type="button" data-drive="1" aria-label="Speed up" data-i18n-aria="run.accel">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5 17 12l-8.5 7z" fill="currentColor" /></svg>
           </button>
         </div>
-        <p class="run-hint" id="runHint">车辆自己会走。方向键或屏幕按钮加减速。</p>
+        <p class="run-hint" id="runHint" data-i18n="run.hintDefault">The cart drives itself. Use the arrow keys or buttons to adjust speed.</p>
         <div class="run-actions">
           <button class="btn btn-accent" id="rocketBtn" type="button" hidden>
-            点燃火箭 <span class="rocket-count" id="rocketCount">1</span>
+            Fire rocket <span class="rocket-count" id="rocketCount">1</span>
           </button>
-          <button class="btn btn-quiet" id="partsBtn" type="button" aria-expanded="false" aria-controls="partsPanel" hidden>组件</button>
-          <button class="btn btn-quiet" id="restartBtn" type="button">再试一次</button>
-          <button class="btn btn-quiet" id="workshopBtn" type="button">回车间</button>
+          <button class="btn btn-quiet" id="partsBtn" type="button" aria-expanded="false" aria-controls="partsPanel" data-i18n="run.parts" hidden>Parts</button>
+          <button class="btn btn-quiet" id="restartBtn" type="button" data-i18n="run.restart">Try again</button>
+          <button class="btn btn-quiet" id="workshopBtn" type="button" data-i18n="run.workshop">Back to workshop</button>
         </div>
       </section>
 
       <div class="parts-panel" id="partsPanel" hidden>
         <div class="parts-panel-head">
-          <strong>运行中开关</strong>
-          <button class="panel-close" id="closePartsBtn" type="button" aria-label="收起组件开关">收起</button>
+          <strong data-i18n="parts.title">Live switches</strong>
+          <button class="panel-close" id="closePartsBtn" type="button" aria-label="Close live part switches" data-i18n-aria="parts.close" data-i18n="parts.close">Close</button>
         </div>
-        <div class="parts-list" id="partsList" role="group" aria-label="可开关组件"></div>
-        <p class="parts-note">数字键 1-9 也可以开关组件</p>
+        <div class="parts-list" id="partsList" role="group" aria-label="Parts that can be toggled" data-i18n-aria="parts.listAria"></div>
+        <p class="parts-note" data-i18n="parts.note">Number keys 1-9 toggle parts too</p>
       </div>
 
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -154,7 +160,7 @@
       </dialog>
 
       <noscript>
-        <div class="noscript">这个游戏需要启用 JavaScript。工作台暂时开不了门。</div>
+        <div class="noscript" data-i18n="noscript">This game needs JavaScript. The workshop door is stuck.</div>
       </noscript>
     </div>
     <script type="module" src="./src/main.ts"></script>

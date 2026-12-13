@@ -1,3 +1,4 @@
+import type { StringKey } from "./i18n";
 import { PART_ORDER, type PartKind } from "./parts";
 
 export interface PlacedPart {
@@ -16,9 +17,9 @@ export interface StarSpec {
 
 export interface Level {
   id: string;
-  name: string;
-  blurb: string;
-  hint: string;
+  nameKey: StringKey;
+  blurbKey: StringKey;
+  hintKey: StringKey;
   goalX: number;
   spawnX: number;
   inventory: Partial<Record<PartKind, number>>;
@@ -33,9 +34,9 @@ export const GRID_ROWS = 6;
 export const LEVELS: Level[] = [
   {
     id: "mud-run",
-    name: "泥地试车",
-    blurb: "一条缓坡，先让它跑起来",
-    hint: "先铺三格木框，两端各装一个轮子，引擎塞进中间的木框。",
+    nameKey: "level.mud-run.name",
+    blurbKey: "level.mud-run.blurb",
+    hintKey: "level.mud-run.hint",
     goalX: 52,
     spawnX: 1.4,
     inventory: { frame: 4, wheel: 2, engine: 1 },
@@ -70,9 +71,9 @@ export const LEVELS: Level[] = [
   },
   {
     id: "gap-post",
-    name: "深沟快递",
-    blurb: "沟底能开，出口又陡又长",
-    hint: "全油门冲上出口。引擎塞进木框，气球和火箭装在框顶。按 R 调整火箭朝向。",
+    nameKey: "level.gap-post.name",
+    blurbKey: "level.gap-post.blurb",
+    hintKey: "level.gap-post.hint",
     goalX: 46,
     spawnX: 1.4,
     inventory: { frame: 6, wheel: 2, engineSmall: 1, engine: 1, engineBig: 1, balloon: 2, rocket: 1, umbrella: 1 },
@@ -115,9 +116,9 @@ export const LEVELS: Level[] = [
   },
   {
     id: "summit-cake",
-    name: "山顶蛋糕",
-    blurb: "最后一段是上坡，别在半路打转",
-    hint: "把重量压在轮子上。气球和火箭装在框顶，按 R 可以转向火箭。",
+    nameKey: "level.summit-cake.name",
+    blurbKey: "level.summit-cake.blurb",
+    hintKey: "level.summit-cake.hint",
     goalX: 52,
     spawnX: 1.4,
     inventory: { frame: 6, wheel: 2, engineSmall: 1, engine: 1, engineBig: 1, balloon: 1, rocket: 2, umbrella: 1 },
@@ -161,9 +162,9 @@ export const LEVELS: Level[] = [
   },
   {
     id: "flight-slope",
-    name: "试飞坡",
-    blurb: "从坡顶起飞，滑过整个山谷",
-    hint: "机翼和尾翼装在框顶。速度越快升力越大，大引擎和火箭负责起飞。",
+    nameKey: "level.flight-slope.name",
+    blurbKey: "level.flight-slope.blurb",
+    hintKey: "level.flight-slope.hint",
     goalX: 58,
     spawnX: 1.4,
     inventory: {

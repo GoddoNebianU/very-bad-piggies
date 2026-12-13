@@ -1,4 +1,5 @@
 import { GameAudio } from "./audio";
+import { applyStaticI18n, getLocale, setLocale, t, type Locale, type StringKey } from "./i18n";
 import { AVAILABLE_PARTS, LEVELS, type Level, type PlacedPart } from "./levels";
 import {
   CATEGORY_LABEL,
@@ -43,7 +44,7 @@ interface RunState {
   rocketOn: boolean;
   rocketUsed: boolean;
   status: "running" | "won" | "lost";
-  loseReason: string;
+  loseReasonKey: StringKey | null;
   resultShown: boolean;
   dustCooldown: number;
   smokeCooldown: number;
@@ -355,10 +356,23 @@ const formatTime = (seconds: number) => {
   return `${mins}:${secs}`;
 };
 
+const partName = (kind: PartKind) => t(PARTS[kind].nameKey);
+
+const languageMarkup = (extraClass = "") => `<div class="lang-switch ${extraClass}" role="group" aria-label="${t("lang.aria")}">
+  <button class="lang-btn" type="button" data-lang="en" aria-pressed="${getLocale() === "en"}">EN</button>
+  <button class="lang-btn" type="button" data-lang="zh" aria-pressed="${getLocale() === "zh"}">中文</button>
+</div>`;
+
+const syncLanguage = () => {
+  document.querySelectorAll<HTMLButtonElement>(".lang-btn").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.lang === getLocale()));
+  });
+};
+
 const updateSoundButton = () => {
-  soundLabel.textContent = soundEnabled ? "音效：开" : "音效：关";
+  soundLabel.textContent = soundEnabled ? t("sound.on") : t("sound.off");
   soundBtn.setAttribute("aria-pressed", String(soundEnabled));
-  soundBtn.setAttribute("aria-label", soundEnabled ? "关闭音效" : "开启音效");
+  soundBtn.setAttribute("aria-label", soundEnabled ? t("sound.mute") : t("sound.unmute"));
   soundWave.style.display = soundEnabled ? "" : "none";
 };
 
@@ -367,23 +381,34 @@ const renderLevelDeck = () => {
   const allComplete = LEVELS.every((entry) => Object.prototype.hasOwnProperty.call(progress, entry.id));
   const deckNote = document.getElementById("deckNote");
   if (deckNote) {
-    deckNote.textContent = allComplete ? "所有蛋糕都到手了，想改车随时开工。" : "最好成绩记在这台设备里";
+    deckNote.textContent = allComplete ? t("menu.deckNoteComplete") : t("menu.deckNote");
   }
   levelDeck.innerHTML = LEVELS.map((entry, index) => {
     const unlocked = isUnlocked(index);
     const completed = Object.prototype.hasOwnProperty.call(progress, entry.id);
     const stars = progress[entry.id] ?? 0;
     const isCurrent = index === active;
-    const action = !unlocked ? "先过上一关" : completed ? "再改一版" : isCurrent ? "接着开工" : "进车间";
+    const name = t(entry.nameKey);
+    const blurb = t(entry.blurbKey);
+    const action = !unlocked
+      ? t("level.actionLocked")
+      : completed
+        ? t("level.actionDone")
+        : isCurrent
+          ? t("level.actionCurrent")
+          : t("level.actionOpen");
+    const status = unlocked
+      ? t("level.bestStatus", { stars, action })
+      : t("level.lockedStatus");
     const cardClass = `level-card${isCurrent ? " is-current" : ""}`;
-    return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="第 ${index + 1} 关，${entry.name}。${entry.blurb}。${unlocked ? `最好成绩 ${stars} 颗星。${action}` : "尚未解锁，先通过上一关。"}">
+    return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="${t("level.cardAria", { n: index + 1, name, blurb, status })}">
       <span class="level-num">${String(index + 1).padStart(2, "0")}</span>
       <span class="level-main">
         <span class="level-top">
-          <span class="level-name">${entry.name}</span>
+          <span class="level-name">${name}</span>
           <span class="level-go">${action}</span>
         </span>
-        <span class="level-desc">${entry.blurb}</span>
+        <span class="level-desc">${blurb}</span>
         <span class="star-row" aria-hidden="true">${[0, 1, 2].map((star) => starSvg(star < stars)).join("")}</span>
       </span>
     </button>`;
@@ -392,19 +417,19 @@ const renderLevelDeck = () => {
 
 const updateHudBase = () => {
   hudNum.textContent = String(levelIndex + 1).padStart(2, "0");
-  hudName.textContent = level.name;
+  hudName.textContent = t(level.nameKey);
   const best = progress[level.id] ?? 0;
   hudTimer.hidden = mode !== "run";
   if (mode === "run" && run) {
-    hudGoal.textContent = "目标：蛋糕 · 捡星";
+    hudGoal.textContent = t("hud.goalRun");
     const collected = run.stars.filter((star) => star.collected).length;
-    renderHudStars(collected, `已捡 ${collected}/3 颗星`);
+    renderHudStars(collected, t("hud.starsCollected", { got: collected }));
   } else {
-    hudGoal.textContent = `送到蛋糕 · ${level.stars.length} 颗星`;
-    renderHudStars(best, `最好成绩 ${best}/3 颗星`);
+    hudGoal.textContent = t("hud.goalReady", { stars: level.stars.length });
+    renderHudStars(best, t("hud.bestStars", { best }));
     hudTimer.hidden = true;
     hudTimer.textContent = "--:--";
-    hudTimer.setAttribute("aria-label", "试跑时显示用时");
+    hudTimer.setAttribute("aria-label", t("hud.timerAria"));
   }
 };
 
@@ -416,7 +441,7 @@ const componentEntries = () => {
     if (!isDeviceKind(part.kind)) return;
     const next = (counts.get(part.kind) ?? 0) + 1;
     counts.set(part.kind, next);
-    entries.push({ part, index, label: `${PARTS[part.kind].name} ${next}` });
+    entries.push({ part, index, label: `${partName(part.kind)} ${next}` });
   });
   return entries;
 };
@@ -435,14 +460,17 @@ const renderPartsPanel = () => {
   }
   partsList.innerHTML = entries
     .map(
-      ({ part, index, label }) => `<button class="part-switch${part.active ? " is-on" : ""}" type="button" data-part-index="${index}" aria-pressed="${part.active}" aria-label="${label}，${part.active ? "开" : "关"}">
+      ({ part, index, label }) => {
+        const state = t(part.active ? "state.on" : "state.off");
+        return `<button class="part-switch${part.active ? " is-on" : ""}" type="button" data-part-index="${index}" aria-pressed="${part.active}" aria-label="${t("part.switchAria", { name: label, state })}">
         <span class="switch-dot" aria-hidden="true"></span>
         <span class="switch-name">${label}</span>
-        <span class="switch-state" aria-hidden="true">${part.active ? "开" : "关"}</span>
-      </button>`,
+        <span class="switch-state" aria-hidden="true">${state}</span>
+      </button>`;
+      },
     )
     .join("");
-  partsBtn.setAttribute("aria-label", `运行中开关组件，共 ${entries.length} 个`);
+  partsBtn.setAttribute("aria-label", t("partsButtonAria", { count: entries.length }));
 };
 
 const setPartsPanel = (open: boolean) => {
@@ -464,7 +492,7 @@ const toggleComponent = (index: number) => {
   audio.click();
   renderPartsPanel();
   syncRunControls();
-  announce(`${PARTS[part.kind].name}${part.active ? "开" : "关"}。`);
+  announce(t("part.toggled", { name: partName(part.kind), state: t(part.active ? "state.on" : "state.off") }));
 };
 
 const syncRunControls = () => {
@@ -474,14 +502,11 @@ const syncRunControls = () => {
   if (activeRockets > 0) {
     rocketBtn.disabled = !run || run.rocketUsed || !active;
     rocketBtn.innerHTML = run?.rocketUsed
-      ? "火箭已点火"
-      : `点燃火箭 <span class="rocket-count" id="rocketCount">${activeRockets}</span>`;
+      ? t("run.lit")
+      : `${t("run.rocket")} <span class="rocket-count" id="rocketCount">${activeRockets}</span>`;
   }
   for (const button of driveButtons) button.disabled = !active;
-  const hasRocket = activeRockets > 0;
-  runHint.textContent = hasRocket
-    ? "方向键加减速 · 组件可开关 · 空格点火"
-    : "方向键加减速 · 组件可开关";
+  runHint.textContent = activeRockets > 0 ? t("run.hintRocket") : t("run.hintNoRocket");
   restartBtn.disabled = !run;
   workshopBtn.disabled = !run;
   renderPartsPanel();
@@ -492,17 +517,17 @@ const updateRotateButton = () => {
   rotateLabel.textContent = label;
   rotateBtn.disabled = !selected;
   if (!selected) {
-    rotateBtn.setAttribute("aria-label", "先选一个零件，再调整朝向");
-    rotateBtn.title = "先选零件";
+    rotateBtn.setAttribute("aria-label", t("rotate.pick"));
+    rotateBtn.title = t("rotate.pickShort");
     return;
   }
   if (selected === "wheel" || selected === "balloon") {
-    rotateBtn.setAttribute("aria-label", `${PARTS[selected].name} 不用朝向`);
-    rotateBtn.title = `${PARTS[selected].name} 不用朝向`;
+    rotateBtn.setAttribute("aria-label", t("part.noDirection", { name: partName(selected) }));
+    rotateBtn.title = t("part.noDirection", { name: partName(selected) });
     return;
   }
-  rotateBtn.setAttribute("aria-label", `旋转 ${PARTS[selected].name} 的朝向，当前 ${label}`);
-  rotateBtn.title = `旋转 ${PARTS[selected].name}（R）`;
+  rotateBtn.setAttribute("aria-label", t("part.rotateAriaLong", { name: partName(selected), deg: label }));
+  rotateBtn.title = t("part.rotateTitle", { name: partName(selected) });
 };
 
 const renderPartTabs = () => {
@@ -510,8 +535,8 @@ const renderPartTabs = () => {
   partTabs.innerHTML = categories
     .map((category) => {
       const count = partsInCategory(category).reduce((sum, kind) => sum + remaining(kind), 0);
-      const label = CATEGORY_LABEL[category];
-      return `<button class="part-tab" type="button" data-category="${category}" aria-pressed="${activeCategory === category}" aria-label="${label}，剩余 ${count} 个零件">
+      const label = t(CATEGORY_LABEL[category]);
+      return `<button class="part-tab" type="button" data-category="${category}" aria-pressed="${activeCategory === category}" aria-label="${t("part.tabAria", { label, count })}">
         ${label}
         <span class="part-tab-count" aria-hidden="true">${count}</span>
       </button>`;
@@ -526,9 +551,11 @@ const renderInventory = () => {
     .map((kind) => {
       const count = remaining(kind);
       const isSelected = selected === kind;
-      return `<button class="inv-tile" type="button" data-kind="${kind}" aria-pressed="${isSelected}" ${count === 0 ? "disabled" : ""} aria-label="${PARTS[kind].name}，还剩 ${count} 个。${PARTS[kind].hint}" title="${PARTS[kind].hint}">
+      const name = partName(kind);
+      const hint = t(PARTS[kind].hintKey);
+      return `<button class="inv-tile" type="button" data-kind="${kind}" aria-pressed="${isSelected}" ${count === 0 ? "disabled" : ""} aria-label="${t("part.tileAria", { name, count, hint })}" title="${hint}">
         ${PART_ICONS[kind]}
-        <span class="inv-name">${PARTS[kind].name}</span>
+        <span class="inv-name">${name}</span>
         <span class="inv-count" aria-hidden="true">${count}</span>
       </button>`;
     })
@@ -540,50 +567,49 @@ const renderInventory = () => {
 
 const updateBuildTip = () => {
   if (!selected) {
-    buildTip.textContent = parts.length
-      ? "点已放零件收回，或者切换分类继续装。"
-      : "先选零件，再点工作台上的格子";
+    buildTip.textContent = parts.length ? t("build.tipTakeBack") : t("build.tipPick");
     return;
   }
   const kind = selected;
   const left = remaining(kind);
   if (left <= 0) {
-    buildTip.textContent = `${PARTS[kind].name} 用完了。点已放零件收回，或者换一个。`;
+    buildTip.textContent = t("part.usedUp", { name: partName(kind) });
     return;
   }
+  const deg = ROT_LABELS[placementRot] ?? "0°";
   if (kind === "frame") {
-    buildTip.textContent = "点空格放空心木框。引擎塞进框里，其他部件挂在框边或框顶。";
+    buildTip.textContent = t("build.tipFrame");
     return;
   }
   if (kind === "wheel") {
-    buildTip.textContent = "点木框外侧相邻格放轮子。";
+    buildTip.textContent = t("build.tipWheel");
     return;
   }
   if (isEngineKind(kind)) {
-    buildTip.textContent = `点木框的空心放 ${PARTS[kind].name}。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    buildTip.textContent = t("build.tipEngine", { name: partName(kind), deg });
     return;
   }
   if (kind === "rocket") {
-    buildTip.textContent = `火箭贴框边或框顶。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    buildTip.textContent = t("build.tipRocket", { deg });
     return;
   }
   if (kind === "balloon") {
-    buildTip.textContent = "点木框顶上的空格放气球。它一直向上拽。";
+    buildTip.textContent = t("build.tipBalloon");
     return;
   }
   if (kind === "umbrella") {
-    buildTip.textContent = "点木框顶上的空格放雨伞。张开后兜住空气。";
+    buildTip.textContent = t("build.tipUmbrella");
     return;
   }
   if (kind === "wing") {
-    buildTip.textContent = `点木框顶上的空格放机翼。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    buildTip.textContent = t("build.tipWing", { deg });
     return;
   }
   if (kind === "tail") {
-    buildTip.textContent = "点木框顶上的空格放尾翼。速度越快越稳。";
+    buildTip.textContent = t("build.tipTail");
     return;
   }
-  buildTip.textContent = "点已放零件收回，或者切换分类。";
+  buildTip.textContent = t("build.tipOther");
 };
 
 const setCategory = (category: PartCategory) => {
@@ -594,7 +620,7 @@ const setCategory = (category: PartCategory) => {
   updateBuildTip();
   audio.click();
   canvas.focus({ preventScroll: true });
-  announce(`${CATEGORY_LABEL[category]}分类。`);
+  announce(t("category.announce", { label: t(CATEGORY_LABEL[category]) }));
 };
 
 const syncModeDom = () => {
@@ -689,7 +715,7 @@ const loadLevel = (index: number) => {
   setMode("build");
   renderLevelDeck();
   canvas.focus({ preventScroll: true });
-  announce(`第 ${nextIndex + 1} 关，${level.name}。${level.hint}`);
+  announce(t("level.announce", { n: nextIndex + 1, name: t(level.nameKey), hint: t(level.hintKey) }));
 };
 
 const backToMenu = () => {
@@ -704,7 +730,7 @@ const backToMenu = () => {
       levelDeck.querySelector<HTMLButtonElement>(".level-card:not([disabled])");
     target?.focus({ preventScroll: true });
   });
-  announce("关卡选择");
+  announce(t("level.select"));
 };
 
 const backToWorkshop = () => {
@@ -712,51 +738,51 @@ const backToWorkshop = () => {
   stopRun();
   setMode("build");
   canvas.focus({ preventScroll: true });
-  announce("回到车间。");
+  announce(t("level.backWorkshop"));
 };
 
 const validateBuild = (): boolean => {
   const frames = parts.filter((part) => part.kind === "frame");
   if (parts.length === 0) {
-    toast("工作台是空的。先放一块木框当车身。");
+    toast(t("toast.empty"));
     return false;
   }
   if (!frames.length) {
-    toast("没有木框，这堆零件连不成车。");
+    toast(t("toast.noFrame"));
     return false;
   }
   if (!isConnected(frames)) {
-    toast("木框要边对边连成一整块，再试跑。");
+    toast(t("toast.framesConnected"));
     return false;
   }
   for (const engine of parts.filter((part) => isEngineKind(part.kind))) {
     if (!frameAt(engine)) {
-      toast(`${PARTS[engine.kind].name} 必须塞进空心木框。`);
+      toast(t("toast.engineInside", { name: partName(engine.kind) }));
       return false;
     }
     const sameCell = parts.filter(
       (part) => isEngineKind(part.kind) && part.col === engine.col && part.row === engine.row,
     );
     if (sameCell.length > 1) {
-      toast("一个木框只能塞一个引擎。");
+      toast(t("toast.oneEngine"));
       return false;
     }
   }
   for (const top of parts.filter((part) => isTopMountedKind(part.kind))) {
     if (frameAt(top) || !frameBelow(top)) {
-      toast(`${PARTS[top.kind].name} 要装在木框顶上，不能塞进框里。`);
+      toast(t("toast.topOutside", { name: partName(top.kind) }));
       return false;
     }
   }
   for (const rocket of parts.filter((part) => part.kind === "rocket")) {
     if (frameAt(rocket) || !adjacentFrame(rocket)) {
-      toast("火箭要贴在木框边或框顶。");
+      toast(t("toast.rocketEdge"));
       return false;
     }
   }
   for (const wheel of parts.filter((part) => part.kind === "wheel")) {
     if (frameAt(wheel) || !adjacentFrame(wheel)) {
-      toast("轮子要贴在木框外侧相邻格。");
+      toast(t("toast.wheelEdge"));
       return false;
     }
   }
@@ -764,7 +790,7 @@ const validateBuild = (): boolean => {
   const hasEngine = parts.some((part) => isEngineKind(part.kind));
   const hasWheel = parts.some((part) => part.kind === "wheel");
   if (!hasRocket && (!hasEngine || !hasWheel)) {
-    toast("它动不了：装轮子和引擎，或者装个火箭。");
+    toast(t("toast.immobile"));
     return false;
   }
   return true;
@@ -793,7 +819,7 @@ const launch = () => {
     rocketOn: false,
     rocketUsed: false,
     status: "running",
-    loseReason: "",
+    loseReasonKey: null,
     resultShown: false,
     dustCooldown: 0,
     smokeCooldown: 0,
@@ -812,7 +838,7 @@ const launch = () => {
   audio.launch();
   audio.startEngine();
   canvas.focus({ preventScroll: true });
-  announce(`开始试跑，第 ${levelIndex + 1} 关，${level.name}。`);
+  announce(t("level.start", { n: levelIndex + 1, name: t(level.nameKey) }));
 };
 
 const updateDriveVisual = () => {
@@ -832,7 +858,7 @@ const fireRocket = () => {
   run.rocketOn = true;
   syncRunControls();
   audio.rocket();
-  announce("火箭点火。");
+  announce(t("toast.rocketLit"));
 };
 
 const addParticle = (particle: Particle) => {
@@ -895,48 +921,78 @@ const updateCamera = (dt: number) => {
   camera.y += (targetY - camera.y) * Math.min(1, dt * 3);
 };
 
-const showResult = (win: boolean) => {
-  if (!run || run.resultShown) return;
-  run.resultShown = true;
-  setPartsPanel(false);
+const renderResultBody = (win: boolean) => {
+  if (!run) return;
   const got = run.stars.filter((star) => star.collected).length;
   const hasNext = levelIndex + 1 < LEVELS.length;
   const perfect = got === level.stars.length;
-  const starMarkup = `<div class="result-stars" aria-label="获得 ${got} 颗星">${[0, 1, 2]
+  const starMarkup = `<div class="result-stars" aria-label="${t("result.starsAria", { got })}">${[0, 1, 2]
     .map((index) => starSvg(index < got))
     .join("")}</div>`;
   const copy = win
     ? !hasNext && perfect
-      ? "所有关卡的蛋糕都到手了。车间里的猪还想再折腾一版。"
+      ? t("result.allDone")
       : perfect
-        ? "三颗星全捡到了。猪表示这辆车还能再野一点。"
+        ? t("result.perfect")
         : got === 0
-          ? "蛋糕到了，星星还在半路。回车间补点装备，再跑一趟。"
-          : `捡到 ${got}/3 颗星。还有 ${3 - got} 颗落在半路，换套图纸可以再捡。`
-    : run.loseReason;
+          ? t("result.zeroStars")
+          : t("result.someStars", { got, left: 3 - got })
+    : run.loseReasonKey
+      ? t(run.loseReasonKey)
+      : "";
   const actions = win
     ? hasNext
-      ? `<button class="btn btn-primary" type="button" data-result="next">下一关</button>
-         <button class="btn btn-quiet" type="button" data-result="workshop">回车间</button>
-         <button class="btn btn-quiet" type="button" data-result="menu">回关卡</button>`
-      : `<button class="btn btn-primary" type="button" data-result="menu">回关卡</button>
-         <button class="btn btn-quiet" type="button" data-result="workshop">回车间</button>
-         <button class="btn btn-quiet" type="button" data-result="retry">再试一次</button>`
-    : `<button class="btn btn-primary" type="button" data-result="workshop">回车间</button>
-       <button class="btn btn-quiet" type="button" data-result="retry">再试一次</button>
-       <button class="btn btn-quiet" type="button" data-result="menu">回关卡</button>`;
+      ? `<button class="btn btn-primary" type="button" data-result="next">${t("result.next")}</button>
+         <button class="btn btn-quiet" type="button" data-result="workshop">${t("result.workshop")}</button>
+         <button class="btn btn-quiet" type="button" data-result="menu">${t("result.menu")}</button>`
+      : `<button class="btn btn-primary" type="button" data-result="menu">${t("result.menu")}</button>
+         <button class="btn btn-quiet" type="button" data-result="workshop">${t("result.workshop")}</button>
+         <button class="btn btn-quiet" type="button" data-result="retry">${t("result.retry")}</button>`
+    : `<button class="btn btn-primary" type="button" data-result="workshop">${t("result.workshop")}</button>
+       <button class="btn btn-quiet" type="button" data-result="retry">${t("result.retry")}</button>
+       <button class="btn btn-quiet" type="button" data-result="menu">${t("result.menu")}</button>`;
   resultBody.innerHTML = `
-    <p class="result-kicker">第 ${levelIndex + 1} 关 · ${level.name}</p>
-    <h2 class="result-title" id="resultTitle">${win ? (hasNext ? "蛋糕到手！" : "全部通关！") : "车没到蛋糕"}</h2>
+    <div class="result-head">
+      <p class="result-kicker">${t("result.kicker", { n: levelIndex + 1, name: t(level.nameKey) })}</p>
+      ${languageMarkup("result-lang")}
+    </div>
+    <h2 class="result-title" id="resultTitle">${win ? (hasNext ? t("result.winNext") : t("result.winLast")) : t("result.loseTitle")}</h2>
     ${win ? starMarkup : ""}
     <p class="result-copy">${copy}</p>
     <div class="result-actions">${actions}</div>
-    ${win && !perfect ? '<p class="result-note">星星记录会留在这台设备上。</p>' : ""}
+    ${win && !perfect ? `<p class="result-note">${t("result.note")}</p>` : ""}
   `;
+  syncLanguage();
+};
+
+const setLanguage = (next: Locale) => {
+  if (next === getLocale()) return;
+  setLocale(next);
+  applyStaticI18n();
+  updateSoundButton();
+  renderLevelDeck();
+  updateHudBase();
+  if (mode === "build") {
+    renderInventory();
+    updateBuildTip();
+  }
+  updateRotateButton();
+  syncRunControls();
+  if (resultDialog.open && run) renderResultBody(run.status === "won");
+  syncLanguage();
+};
+
+const showResult = (win: boolean) => {
+  if (!run || run.resultShown) return;
+  run.resultShown = true;
+  setPartsPanel(false);
+  renderResultBody(win);
   if (!resultDialog.open) resultDialog.showModal();
   const primary = resultBody.querySelector<HTMLButtonElement>(".btn-primary");
   primary?.focus();
-  announce(win ? `蛋糕到手，获得 ${got} 颗星。` : `试跑失败。${copy}`);
+  const got = run.stars.filter((star) => star.collected).length;
+  const copy = resultBody.querySelector(".result-copy")?.textContent ?? "";
+  announce(win ? t("result.announceWin", { got }) : t("result.announceLose", { copy }));
 };
 
 const finishRun = (win: boolean) => {
@@ -994,12 +1050,12 @@ const collectStars = () => {
       changed = true;
       sparkleAt(star.x, star.y);
       audio.star();
-      announce(`捡到一颗星。`);
+      announce(t("toast.star"));
     }
   }
   if (changed) {
     const got = run.stars.filter((star) => star.collected).length;
-    renderHudStars(got, `已捡 ${got}/3 颗星`);
+    renderHudStars(got, t("hud.starsCollected", { got }));
   }
 };
 
@@ -1081,21 +1137,17 @@ const updateRun = (dt: number) => {
     if (!run.hintShown && run.time > 5) {
       if (run.flipTime > 2.2) {
         run.hintShown = true;
-        toast("翻车了。按 R 重来，或者回车间把重心调低。");
+        toast(t("toast.flip"));
       } else if (run.lowSpeedTime > 3.2) {
         run.hintShown = true;
-        toast(
-          vehicle.rockets.length && !run.rocketUsed
-            ? "卡住了：按空格点燃火箭，或者按住右方向键再试。"
-            : "卡住了：回车间改改轮子和重心。",
-        );
+        toast(t(vehicle.rockets.length && !run.rocketUsed ? "toast.stuckRocket" : "toast.stuck"));
       }
     }
 
     if (vehicle.x > level.goalX - 0.7) {
       finishRun(true);
     } else if (vehicle.y < terrain.minElevation - 12) {
-      run.loseReason = "车掉出了场地。下一次把终点方向看准一点。";
+      run.loseReasonKey = "result.loseFall";
       finishRun(false);
     }
   }
@@ -1103,12 +1155,12 @@ const updateRun = (dt: number) => {
   updateCamera(dt);
 
   hudTimer.textContent = formatTime(run.time);
-  hudTimer.setAttribute("aria-label", `已用时 ${formatTime(run.time)}`);
+  hudTimer.setAttribute("aria-label", t("hud.timeAria", { time: formatTime(run.time) }));
   const ratio = Math.max(0, Math.min(1, (vehicle.x - level.spawnX) / (level.goalX - level.spawnX)));
   progressFill.style.width = `${ratio * 100}%`;
   progressPig.style.left = `${Math.min(98.5, Math.max(1.5, ratio * 100))}%`;
   const got = run.stars.filter((star) => star.collected).length;
-  renderHudStars(got, `已捡 ${got}/3 颗星`);
+  renderHudStars(got, t("hud.starsCollected", { got }));
 };
 
 const frame = (now: number) => {
@@ -1155,7 +1207,7 @@ const removePart = (part: PlacedPart) => {
   parts = parts.filter((entry) => entry !== part);
   toastEl.classList.remove("is-visible");
   audio.remove();
-  announce(`收回 ${PARTS[part.kind].name}。`);
+  announce(t("part.removed", { name: partName(part.kind) }));
   renderInventory();
   updateBuildTip();
 };
@@ -1172,7 +1224,7 @@ const addPart = (kind: PartKind, cell: { col: number; row: number }) => {
   ];
   toastEl.classList.remove("is-visible");
   audio.place();
-  announce(`放下 ${PARTS[kind].name}。还剩 ${remaining(kind)} 个。`);
+  announce(t("part.placed", { name: partName(kind), count: remaining(kind) }));
   if (remaining(kind) === 0) selected = firstAvailableInCategory(activeCategory);
   renderInventory();
   updateBuildTip();
@@ -1188,7 +1240,7 @@ const placeAt = (cell: { col: number; row: number }) => {
   if (!selected) {
     const existing = top ?? engine ?? wheel ?? rocket ?? frame;
     if (!existing) {
-      toast("先在零件箱里挑一个零件。");
+      toast(t("toast.pickFirst"));
       return;
     }
     removePart(existing);
@@ -1196,7 +1248,7 @@ const placeAt = (cell: { col: number; row: number }) => {
   }
 
   if (remaining(selected) <= 0) {
-    toast("这种零件用完了。先收回一个，或者换别的。");
+    toast(t("toast.usedUp"));
     return;
   }
 
@@ -1217,11 +1269,11 @@ const placeAt = (cell: { col: number; row: number }) => {
       return;
     }
     if (top || wheel || rocket) {
-      toast("引擎要塞进空心木框，先收回这个部件。");
+      toast(t("toast.engineTakeBack"));
       return;
     }
     if (!frame) {
-      toast(`${PARTS[kind].name} 必须塞进空心木框。`);
+      toast(t("toast.mustInside", { name: partName(kind) }));
       return;
     }
     addPart(kind, cell);
@@ -1234,11 +1286,11 @@ const placeAt = (cell: { col: number; row: number }) => {
       return;
     }
     if (frame || engine) {
-      toast(`${PARTS[kind].name} 不能塞进木框，贴在框边或框顶。`);
+      toast(t("toast.notInside", { name: partName(kind) }));
       return;
     }
     if (!adjacentFrame(cell)) {
-      toast(`${PARTS[kind].name} 要贴在木框外侧。`);
+      toast(t("toast.clipOutside", { name: partName(kind) }));
       return;
     }
     addPart(kind, cell);
@@ -1251,11 +1303,11 @@ const placeAt = (cell: { col: number; row: number }) => {
       return;
     }
     if (frame || engine) {
-      toast(`${PARTS[kind].name} 要装在木框顶上，不能塞进框里。`);
+      toast(t("toast.topNotInside", { name: partName(kind) }));
       return;
     }
     if (!frameBelow(cell)) {
-      toast(`${PARTS[kind].name} 要装在木框顶上。`);
+      toast(t("toast.mountTop", { name: partName(kind) }));
       return;
     }
     addPart(kind, cell);
@@ -1265,11 +1317,11 @@ const placeAt = (cell: { col: number; row: number }) => {
 
 const rotatePlacement = () => {
   if (!selected) {
-    toast("先选一个零件，再调整朝向。");
+    toast(t("rotate.invalid"));
     return;
   }
   if (selected === "wheel" || selected === "balloon") {
-    toast("轮子和气球不用朝向。");
+    toast(t("rotate.wheelsBalloons"));
     return;
   }
   placementRot = (placementRot + 1) % 4;
@@ -1277,7 +1329,7 @@ const rotatePlacement = () => {
   updateBuildTip();
   updateRotateButton();
   canvas.focus({ preventScroll: true });
-  announce(`${PARTS[selected].name} 朝 ${ROT_LABELS[placementRot]}。`);
+  announce(t("rotate.announce", { name: partName(selected), deg: ROT_LABELS[placementRot] }));
 };
 
 const useBlueprint = () => {
@@ -1286,7 +1338,7 @@ const useBlueprint = () => {
   for (const part of blueprint) counts.set(part.kind, (counts.get(part.kind) ?? 0) + 1);
   for (const [kind, count] of counts) {
     if ((level.inventory[kind] ?? 0) < count) {
-      toast("图纸需要的零件不够，先清空再试。");
+      toast(t("toast.blueprintShort"));
       return;
     }
   }
@@ -1298,8 +1350,8 @@ const useBlueprint = () => {
   audio.place();
   renderInventory();
   updateBuildTip();
-  toast("图纸铺好了。点试跑，或者先改两笔。");
-  announce("已套用推荐图纸。");
+  toast(t("toast.blueprintDone"));
+  announce(t("toast.blueprintApplied"));
 };
 
 levelDeck.addEventListener("click", (event) => {
@@ -1322,7 +1374,7 @@ soundBtn.addEventListener("click", () => {
     // preference is session-only when storage is blocked
   }
   updateSoundButton();
-  announce(soundEnabled ? "音效已开启。" : "音效已关闭。");
+  announce(t(soundEnabled ? "sound.announceOn" : "sound.announceOff"));
 });
 
 menuBtn.addEventListener("click", () => {
@@ -1340,7 +1392,7 @@ clearBtn.addEventListener("click", () => {
   audio.remove();
   renderInventory();
   updateBuildTip();
-  announce("零件全部收回。");
+  announce(t("toast.cleared"));
 });
 
 blueprintBtn.addEventListener("click", useBlueprint);
@@ -1392,7 +1444,7 @@ inventory.addEventListener("click", (event) => {
   renderInventory();
   updateBuildTip();
   canvas.focus({ preventScroll: true });
-  announce(selected ? `选中 ${PARTS[kind].name}。` : "收起了零件。");
+  announce(selected ? t("part.selected", { name: partName(kind) }) : t("part.putAway"));
 });
 
 for (const button of driveButtons) {
@@ -1559,7 +1611,7 @@ window.addEventListener("keydown", (event) => {
     selected = null;
     renderInventory();
     updateBuildTip();
-    announce("收起了零件。");
+    announce(t("part.putAway"));
     event.preventDefault();
   }
 });
@@ -1582,6 +1634,12 @@ window.addEventListener("blur", () => {
   updateDriveVisual();
 });
 
+document.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-lang]");
+  if (!button) return;
+  setLanguage(button.dataset.lang === "zh" ? "zh" : "en");
+});
+
 window.addEventListener("resize", resize);
 const resizeObserver = new ResizeObserver(() => measureInsets());
 resizeObserver.observe(topbar);
@@ -1592,5 +1650,7 @@ resize();
 updateSoundButton();
 renderLevelDeck();
 setMode("menu");
-announce("欢迎来到造车车间。挑一关开工。");
+applyStaticI18n();
+syncLanguage();
+announce(t("toast.welcome"));
 requestAnimationFrame(frame);

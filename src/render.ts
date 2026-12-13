@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Level, PlacedPart } from "./levels";
 import { GRID_COLS, GRID_ROWS } from "./levels";
 import { CELL, Terrain, findSeat, type Vehicle } from "./physics";
@@ -875,7 +876,7 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText(
-    `${view.level.name} · 图纸`,
+    `${t(view.level.nameKey)} · ${t("build.sheetTitle")}`,
     paper.x + cell * 0.66,
     paper.y + cell * 0.5,
   );
@@ -955,36 +956,36 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
 
     if (!selected) {
       hoverValid = !hasPart;
-      hoverLabel = hasPart ? "点按收回" : "";
+      hoverLabel = hasPart ? t("render.takeBack") : "";
     } else if (selected === "frame") {
       hoverValid = !hasPart;
-      hoverLabel = hasPart ? "点按收回" : "";
+      hoverLabel = hasPart ? t("render.takeBack") : "";
     } else if (isEngineKind(selected)) {
       hoverValid = Boolean(frameHere) && !engineHere;
       hoverLabel = engineHere
-        ? "点按收回"
+        ? t("render.takeBack")
         : topHere || wheelHere || rocketHere
-          ? "引擎装框里"
+          ? t("render.engineInside")
           : frameHere
             ? ""
-            : "先放木框";
+            : t("render.placeFrame");
     } else if (selected === "wheel" || selected === "rocket") {
       hoverValid = !hasPart && adjacentFrame;
       hoverLabel = frameHere || engineHere
-        ? "不能塞进框里"
+        ? t("render.notInside")
         : hasPart
-          ? "点按收回"
+          ? t("render.takeBack")
           : adjacentFrame
             ? ""
-            : "要贴木框";
+            : t("render.clipFrame");
     } else {
       hoverValid = !hasPart && Boolean(frameBelow) && !frameHere;
       hoverLabel = frameHere || engineHere
-        ? "装在框顶"
+        ? t("render.mountTop")
         : hasPart
-          ? "点按收回"
+          ? t("render.takeBack")
           : !frameBelow
-            ? "要装框顶"
+            ? t("render.needTop")
             : "";
     }
 
@@ -1063,7 +1064,7 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   ctx.fillText(
-    "点格子放置 · R 转向 · 再点收回",
+    t("render.footer"),
     grid.x + grid.w / 2,
     paper.y + paper.h - cell * 0.43,
   );

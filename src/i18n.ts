@@ -1,0 +1,499 @@
+export type Locale = "en" | "zh";
+
+const STORAGE_KEY = "piggies-workshop/lang/v1";
+
+const en = {
+  "meta.title": "Bad Piggies · Workshop",
+  "meta.description":
+    "Bad Piggies Workshop: bolt planks, wheels, engines, and rockets into a cart and bounce the green pig over hills to the cake in this browser physics game.",
+  "brand.name": "Bad Piggies",
+  "brand.sub": "Workshop",
+  "logo.main": "Bad Piggies",
+  "logo.sub": "Workshop",
+  "canvas.aria":
+    "Bad Piggies workshop. In build mode, pick a part and tap a cell, or move the cell cursor with the arrow keys and press Enter to place. In a test run, use the left and right arrow keys or the on-screen buttons to control speed, and press Space to fire a rocket.",
+  "lang.aria": "Language",
+
+  "menu.label": "Levels",
+  "menu.eyebrow": "Build · Test · Crash · Rebuild",
+  "menu.lede":
+    "A few planks, two wheels, and one pig in a hurry for cake. Bolt the parts into a cart that holds together and send it over the hills and gullies.",
+  "menu.buildTerm": "Build",
+  "menu.buildDef":
+    "Parts come as frame, power, aero, and gadgets. Drop an engine inside a hollow frame, clip wheels and rockets to a frame edge, and mount wings, tails, balloons, and umbrellas on top. Press R or the rotate button to turn a part.",
+  "menu.runTerm": "Test run",
+  "menu.runDef":
+    "The engine feeds itself throttle. Use the arrow keys or on-screen buttons to speed up or slow down, and press Space to fire a rocket. The parts button toggles gadgets at any time.",
+  "menu.goalTerm": "Goal",
+  "menu.goalDef": "Get the pig to the cake. Three stars wait along the way; grab what you can.",
+  "menu.deckTitle": "Pick a level",
+  "menu.deckNote": "Best results are saved on this device",
+  "menu.deckNoteComplete": "Every cake is yours. Tune a cart whenever you like.",
+  "menu.footnote":
+    "A web remake made for practice, in tribute to Rovio's Bad Piggies. Art and sound are generated in code.",
+
+  "hud.aria": "Level status",
+  "hud.goalRun": "Goal: cake · collect stars",
+  "hud.goalReady": "Cake · {stars} stars",
+  "hud.starsCollected": "Stars collected {got}/3",
+  "hud.bestStars": "Best {best}/3 stars",
+  "hud.timerAria": "Elapsed time during a test run",
+  "hud.timeAria": "Elapsed {time}",
+
+  "build.aria": "Parts box and build actions",
+  "build.partsTitle": "Parts box",
+  "build.tipDefault": "Pick a part, then tap a cell on the bench",
+  "build.rotateAria": "Rotate part direction, currently {deg} degrees",
+  "build.rotateTitle": "Rotate part (R)",
+  "build.tabsAria": "Part categories",
+  "build.inventoryAria": "Available parts",
+  "build.clear": "Clear",
+  "build.blueprint": "Use blueprint",
+  "build.blueprintTitle": "Clear current parts and load the recommended blueprint",
+  "build.launch": "Test run",
+  "build.tipTakeBack": "Tap a placed part to take it back, or switch categories to keep building.",
+  "build.tipPick": "Pick a part, then tap a cell on the bench",
+  "build.tipFrame": "Tap an empty cell for a hollow frame. Engines go inside; other parts clip to an edge or the top.",
+  "build.tipWheel": "Tap a cell next to the outside of a frame to place a wheel.",
+  "build.tipEngine": "Tap inside a hollow frame to place {name}. Press R to turn it, now {deg}.",
+  "build.tipRocket": "Rockets clip to a frame edge or the top. Press R to turn one, now {deg}.",
+  "build.tipBalloon": "Tap the empty cell above a frame to place a balloon. It pulls upward constantly.",
+  "build.tipUmbrella": "Tap the empty cell above a frame to place an umbrella. It opens to catch air.",
+  "build.tipWing": "Tap the empty cell above a frame to place a wing. Press R to turn it, now {deg}.",
+  "build.tipTail": "Tap the empty cell above a frame to place a tail. More speed means more stability.",
+  "build.tipOther": "Tap a placed part to take it back, or switch categories.",
+  "build.sheetTitle": "Blueprint",
+
+  "run.aria": "Test run controls",
+  "run.driveAria": "Speed controls",
+  "run.decel": "Slow down and reverse",
+  "run.accel": "Speed up",
+  "run.hintDefault": "The cart drives itself. Use the arrow keys or buttons to adjust speed.",
+  "run.rocket": "Fire rocket",
+  "run.lit": "Rocket lit",
+  "run.parts": "Parts",
+  "run.restart": "Try again",
+  "run.workshop": "Back to workshop",
+  "run.hintRocket": "Arrow keys to adjust speed · Parts can be toggled · Space to fire",
+  "run.hintNoRocket": "Arrow keys to adjust speed · Parts can be toggled",
+
+  "parts.title": "Live switches",
+  "parts.close": "Close",
+  "parts.listAria": "Parts that can be toggled",
+  "parts.note": "Number keys 1-9 toggle parts too",
+  "noscript": "This game needs JavaScript. The workshop door is stuck.",
+
+  "render.takeBack": "Tap to take back",
+  "render.engineInside": "Engine goes inside a frame",
+  "render.placeFrame": "Place a frame first",
+  "render.notInside": "Won't fit inside a frame",
+  "render.clipFrame": "Clip it to a frame",
+  "render.mountTop": "Mounts on a frame top",
+  "render.needTop": "Needs a frame top",
+  "render.footer": "Tap a cell to place · R to rotate · Tap again to take back",
+
+  "level.actionLocked": "Pass the previous level",
+  "level.actionDone": "Tune it again",
+  "level.actionCurrent": "Continue",
+  "level.actionOpen": "Open workshop",
+  "level.cardAria": "Level {n}, {name}. {blurb} {status}",
+  "level.bestStatus": "Best: {stars} stars. {action}",
+  "level.lockedStatus": "Locked. Clear the previous level first.",
+  "level.announce": "Level {n}, {name}. {hint}",
+  "level.start": "Test run started, level {n}, {name}.",
+  "level.select": "Level select",
+  "level.backWorkshop": "Back to the workshop.",
+
+  "level.mud-run.name": "Mud Run",
+  "level.mud-run.blurb": "A gentle slope. Get it rolling.",
+  "level.mud-run.hint":
+    "Lay three frames, put a wheel on each end, and drop an engine into the middle frame.",
+  "level.gap-post.name": "Gap Delivery",
+  "level.gap-post.blurb": "The gully floor is drivable; the exit is steep and long",
+  "level.gap-post.hint":
+    "Charge the exit at full throttle. Put the engine in a frame; mount balloons and a rocket on top. Press R to aim the rocket.",
+  "level.summit-cake.name": "Summit Cake",
+  "level.summit-cake.blurb": "The last stretch climbs; don't spin out halfway",
+  "level.summit-cake.hint":
+    "Keep the weight on the wheels. Mount balloons and rockets on top; press R to turn a rocket.",
+  "level.flight-slope.name": "Flight Slope",
+  "level.flight-slope.blurb": "Launch from the ridge and glide across the valley",
+  "level.flight-slope.hint":
+    "Mount wings and a tail on top. More speed means more lift; use the big engine and rockets to get airborne.",
+
+  "category.structure": "Frame",
+  "category.power": "Power",
+  "category.aero": "Aero",
+  "category.gear": "Gadgets",
+  "category.announce": "{label} parts.",
+
+  "part.frame.name": "Wood frame",
+  "part.frame.hint":
+    "A hollow chassis frame. Drop an engine inside, clip wheels and rockets to the edges, and mount wings, tails, balloons, and umbrellas on top.",
+  "part.wheel.name": "Wheel",
+  "part.wheel.hint": "Clips to a cell next to a frame, on any side.",
+  "part.engineSmall.name": "Small engine",
+  "part.engineSmall.hint":
+    "Fits inside a hollow frame. Light, 3.0 torque: enough to roll a light cart.",
+  "part.engine.name": "Engine",
+  "part.engine.hint": "Fits inside a hollow frame. 5.0 torque, the all-purpose engine.",
+  "part.engineBig.name": "Big engine",
+  "part.engineBig.hint": "Fits inside a hollow frame. Heavy, 8.2 torque: for climbing and takeoff.",
+  "part.balloon.name": "Balloon",
+  "part.balloon.hint": "Mounts on top of a frame. Pulls upward constantly; two can lift a light cart.",
+  "part.rocket.name": "Rocket",
+  "part.rocket.hint":
+    "Clips to a frame edge or the top. Its facing sets the thrust direction; one burn gives a short boost.",
+  "part.umbrella.name": "Umbrella",
+  "part.umbrella.hint": "Mounts on top of a frame. Opens to catch air and slow the fall.",
+  "part.wing.name": "Wing",
+  "part.wing.hint": "Mounts on top of a frame. More speed means more lift; flip it to push down.",
+  "part.tail.name": "Tail",
+  "part.tail.hint": "Mounts on top of a frame. The faster you go, the more it keeps the nose steady.",
+
+  "state.on": "on",
+  "state.off": "off",
+  "part.switchAria": "{name}, {state}",
+  "partsButtonAria": "Live part switches, {count} total",
+  "part.toggled": "{name} {state}.",
+  "part.noDirection": "{name} has no direction",
+  "part.rotateAriaLong": "Rotate {name}, currently {deg}",
+  "part.rotateTitle": "Rotate {name} (R)",
+  "part.tabAria": "{label}, {count} parts left",
+  "part.tileAria": "{name}, {count} left. {hint}",
+  "part.usedUp": "{name} is used up. Take a placed part back or pick another.",
+  "part.selected": "Selected {name}.",
+  "part.removed": "Took back {name}.",
+  "part.placed": "Placed {name}. {count} left.",
+  "part.putAway": "Part put away.",
+
+  "rotate.pick": "Pick a part first, then adjust its direction",
+  "rotate.pickShort": "Pick a part first",
+  "rotate.announce": "{name} facing {deg}.",
+  "rotate.invalid": "Pick a part before changing direction.",
+  "rotate.wheelsBalloons": "Wheels and balloons have no direction.",
+
+  "toast.empty": "The bench is empty. Place a frame to start the chassis.",
+  "toast.noFrame": "No frame: these parts can't form a cart.",
+  "toast.framesConnected": "Frames must connect edge to edge into one solid block before a test run.",
+  "toast.engineInside": "{name} must sit inside a hollow frame.",
+  "toast.oneEngine": "One frame holds only one engine.",
+  "toast.topOutside": "{name} mounts on top of a frame, not inside it.",
+  "toast.rocketEdge": "Rockets clip to a frame edge or the top.",
+  "toast.wheelEdge": "Wheels clip to a cell next to a frame.",
+  "toast.immobile": "It can't move: add wheels and an engine, or a rocket.",
+  "toast.pickFirst": "Pick a part from the parts box first.",
+  "toast.usedUp": "That part is used up. Take one back or pick another.",
+  "toast.engineTakeBack": "The engine goes inside a hollow frame. Take this part back first.",
+  "toast.mustInside": "{name} must sit inside a hollow frame.",
+  "toast.notInside": "{name} can't go inside a frame; clip it to an edge or the top.",
+  "toast.clipOutside": "{name} clips to the outside of a frame.",
+  "toast.topNotInside": "{name} mounts on top of a frame, not inside it.",
+  "toast.mountTop": "{name} mounts on top of a frame.",
+  "toast.blueprintShort": "Not enough parts for the blueprint. Clear the bench and try again.",
+  "toast.blueprintDone": "Blueprint laid out. Hit Test run, or tweak it first.",
+  "toast.blueprintApplied": "Recommended blueprint applied.",
+  "toast.flip": "Flipped over. Press R to retry, or go back and lower the center of mass.",
+  "toast.stuckRocket": "Stuck: press Space to fire the rocket, or hold Right to try again.",
+  "toast.stuck": "Stuck: go back and adjust the wheels and weight.",
+  "toast.star": "Star collected.",
+  "toast.rocketLit": "Rocket lit.",
+  "toast.cleared": "All parts returned.",
+  "toast.welcome": "Welcome to the workshop. Pick a level to start.",
+
+  "result.starsAria": "Earned {got} stars",
+  "result.allDone": "Every cake is yours. The pig in the workshop still wants another version.",
+  "result.perfect": "All three stars. The pig says this cart can get wilder.",
+  "result.zeroStars": "Cake reached, stars left behind. Back to the workshop for more gear, then run it again.",
+  "result.someStars": "Collected {got}/3 stars. {left} still out there; another blueprint can pick them up.",
+  "result.loseFall": "The cart fell out of the course. Aim the finish better next time.",
+  "result.loseTitle": "The cart missed the cake",
+  "result.next": "Next level",
+  "result.workshop": "Back to workshop",
+  "result.menu": "Level select",
+  "result.retry": "Try again",
+  "result.winNext": "Cake secured!",
+  "result.winLast": "All clear!",
+  "result.note": "Star records stay on this device.",
+  "result.kicker": "Level {n} · {name}",
+  "result.announceWin": "Cake secured, {got} stars.",
+  "result.announceLose": "Test run failed. {copy}",
+
+  "sound.on": "Sound: on",
+  "sound.off": "Sound: off",
+  "sound.mute": "Mute sound",
+  "sound.unmute": "Enable sound",
+  "sound.announceOn": "Sound on.",
+  "sound.announceOff": "Sound off.",
+} as const;
+
+export type StringKey = keyof typeof en;
+
+const zh: Record<StringKey, string> = {
+  "meta.title": "捣蛋猪 · 造车记",
+  "meta.description": "捣蛋猪造车记：拼木板、装轮子、点火箭，把绿皮猪送到蛋糕前的网页物理小游戏。",
+  "brand.name": "捣蛋猪",
+  "brand.sub": "造车记",
+  "logo.main": "捣蛋猪",
+  "logo.sub": "造车记",
+  "canvas.aria":
+    "捣蛋猪造车场。建造时可以点零件再点格子，也可以选中零件后用方向键移动格子光标、回车放置。试跑时用左右方向键或屏幕按钮控制车速，空格点燃火箭。",
+  "lang.aria": "语言",
+
+  "menu.label": "关卡选择",
+  "menu.eyebrow": "拼装 · 试跑 · 翻车 · 再改一版",
+  "menu.lede":
+    "几块木板，两个轮子，一只急着吃蛋糕的绿皮猪。把零件拼成一辆不会散架的车，冲过土坡和沟壑。",
+  "menu.buildTerm": "建造",
+  "menu.buildDef":
+    "零件分骨架、动力、飞行、装置。引擎塞进空心木框，轮子和火箭贴框边，机翼、尾翼、气球和雨伞装框顶。按 R 或转向按钮调整朝向。",
+  "menu.runTerm": "试跑",
+  "menu.runDef":
+    "发动机自动给油。方向键或按钮加减速，空格点火。组件按钮可以随时开关部件。",
+  "menu.goalTerm": "目标",
+  "menu.goalDef": "把猪送到蛋糕前。路上三颗星，能捡就捡。",
+  "menu.deckTitle": "挑一关开工",
+  "menu.deckNote": "最好成绩记在这台设备里",
+  "menu.deckNoteComplete": "所有蛋糕都到手了，想改车随时开工。",
+  "menu.footnote": "网页复刻练习，致敬 Rovio 的 Bad Piggies。画面与音效均由代码生成。",
+
+  "hud.aria": "关卡状态",
+  "hud.goalRun": "目标：蛋糕 · 捡星",
+  "hud.goalReady": "送到蛋糕 · {stars} 颗星",
+  "hud.starsCollected": "已捡 {got}/3 颗星",
+  "hud.bestStars": "最好成绩 {best}/3 颗星",
+  "hud.timerAria": "试跑时显示用时",
+  "hud.timeAria": "已用时 {time}",
+
+  "build.aria": "零件箱与建造操作",
+  "build.partsTitle": "零件箱",
+  "build.tipDefault": "先选零件，再点工作台上的格子",
+  "build.rotateAria": "旋转零件朝向，当前 {deg} 度",
+  "build.rotateTitle": "旋转零件朝向（R）",
+  "build.tabsAria": "零件分类",
+  "build.inventoryAria": "可用零件",
+  "build.clear": "清空",
+  "build.blueprint": "套用图纸",
+  "build.blueprintTitle": "清空现有零件，换成推荐图纸",
+  "build.launch": "试跑",
+  "build.tipTakeBack": "点已放零件收回，或者切换分类继续装。",
+  "build.tipPick": "先选零件，再点工作台上的格子",
+  "build.tipFrame": "点空格放空心木框。引擎塞进框里，其他部件挂在框边或框顶。",
+  "build.tipWheel": "点木框外侧相邻格放轮子。",
+  "build.tipEngine": "点木框的空心放 {name}。按 R 转向，当前 {deg}。",
+  "build.tipRocket": "火箭贴框边或框顶。按 R 转向，当前 {deg}。",
+  "build.tipBalloon": "点木框顶上的空格放气球。它一直向上拽。",
+  "build.tipUmbrella": "点木框顶上的空格放雨伞。张开后兜住空气。",
+  "build.tipWing": "点木框顶上的空格放机翼。按 R 转向，当前 {deg}。",
+  "build.tipTail": "点木框顶上的空格放尾翼。速度越快越稳。",
+  "build.tipOther": "点已放零件收回，或者切换分类。",
+  "build.sheetTitle": "图纸",
+
+  "run.aria": "试跑操作",
+  "run.driveAria": "车速控制",
+  "run.decel": "减速和倒车",
+  "run.accel": "加速",
+  "run.hintDefault": "车辆自己会走。方向键或屏幕按钮加减速。",
+  "run.rocket": "点燃火箭",
+  "run.lit": "火箭已点火",
+  "run.parts": "组件",
+  "run.restart": "再试一次",
+  "run.workshop": "回车间",
+  "run.hintRocket": "方向键加减速 · 组件可开关 · 空格点火",
+  "run.hintNoRocket": "方向键加减速 · 组件可开关",
+
+  "parts.title": "运行中开关",
+  "parts.close": "收起",
+  "parts.listAria": "可开关组件",
+  "parts.note": "数字键 1-9 也可以开关组件",
+  "noscript": "这个游戏需要启用 JavaScript。工作台暂时开不了门。",
+
+  "render.takeBack": "点按收回",
+  "render.engineInside": "引擎装框里",
+  "render.placeFrame": "先放木框",
+  "render.notInside": "不能塞进框里",
+  "render.clipFrame": "要贴木框",
+  "render.mountTop": "装在框顶",
+  "render.needTop": "要装框顶",
+  "render.footer": "点格子放置 · R 转向 · 再点收回",
+
+  "level.actionLocked": "先过上一关",
+  "level.actionDone": "再改一版",
+  "level.actionCurrent": "接着开工",
+  "level.actionOpen": "进车间",
+  "level.cardAria": "第 {n} 关，{name}。{blurb} {status}",
+  "level.bestStatus": "最好成绩 {stars} 颗星。{action}",
+  "level.lockedStatus": "尚未解锁，先通过上一关。",
+  "level.announce": "第 {n} 关，{name}。{hint}",
+  "level.start": "开始试跑，第 {n} 关，{name}。",
+  "level.select": "关卡选择",
+  "level.backWorkshop": "回到车间。",
+
+  "level.mud-run.name": "泥地试车",
+  "level.mud-run.blurb": "一条缓坡，先让它跑起来",
+  "level.mud-run.hint": "先铺三格木框，两端各装一个轮子，引擎塞进中间的木框。",
+  "level.gap-post.name": "深沟快递",
+  "level.gap-post.blurb": "沟底能开，出口又陡又长",
+  "level.gap-post.hint": "全油门冲上出口。引擎塞进木框，气球和火箭装在框顶。按 R 调整火箭朝向。",
+  "level.summit-cake.name": "山顶蛋糕",
+  "level.summit-cake.blurb": "最后一段是上坡，别在半路打转",
+  "level.summit-cake.hint": "把重量压在轮子上。气球和火箭装在框顶，按 R 可以转向火箭。",
+  "level.flight-slope.name": "试飞坡",
+  "level.flight-slope.blurb": "从坡顶起飞，滑过整个山谷",
+  "level.flight-slope.hint": "机翼和尾翼装在框顶。速度越快升力越大，大引擎和火箭负责起飞。",
+
+  "category.structure": "骨架",
+  "category.power": "动力",
+  "category.aero": "飞行",
+  "category.gear": "装置",
+  "category.announce": "{label}分类。",
+
+  "part.frame.name": "木框",
+  "part.frame.hint":
+    "空心车身骨架。引擎塞进框里，轮子和火箭贴在框边，机翼、尾翼、气球和雨伞装在框顶。",
+  "part.wheel.name": "轮子",
+  "part.wheel.hint": "贴在木框外侧相邻格，可以装在任意一边。",
+  "part.engineSmall.name": "小引擎",
+  "part.engineSmall.hint": "塞进空心木框。轻，扭矩 3.0，够一辆轻车慢慢跑。",
+  "part.engine.name": "引擎",
+  "part.engine.hint": "塞进空心木框。扭矩 5.0，通用动力。",
+  "part.engineBig.name": "大引擎",
+  "part.engineBig.hint": "塞进空心木框。重，扭矩 8.2，爬坡和起飞靠它。",
+  "part.balloon.name": "气球",
+  "part.balloon.hint": "装在木框顶上。一直向上拽，两只就能把轻车拎起来。",
+  "part.rocket.name": "火箭",
+  "part.rocket.hint": "贴在木框边或框顶。朝向决定冲的方向，点燃后飞一小段。",
+  "part.umbrella.name": "雨伞",
+  "part.umbrella.hint": "装在木框顶上。张开后兜住空气，让车掉得慢一些。",
+  "part.wing.name": "机翼",
+  "part.wing.hint": "装在木框顶上。速度越快升力越大，反装就是压风板。",
+  "part.tail.name": "尾翼",
+  "part.tail.hint": "装在木框顶上。速度越快，越能把车头稳住。",
+
+  "state.on": "开",
+  "state.off": "关",
+  "part.switchAria": "{name}，{state}",
+  "partsButtonAria": "运行中开关组件，共 {count} 个",
+  "part.toggled": "{name}{state}。",
+  "part.noDirection": "{name} 不用朝向",
+  "part.rotateAriaLong": "旋转 {name} 的朝向，当前 {deg}",
+  "part.rotateTitle": "旋转 {name}（R）",
+  "part.tabAria": "{label}，剩余 {count} 个零件",
+  "part.tileAria": "{name}，还剩 {count} 个。{hint}",
+  "part.usedUp": "{name} 用完了。点已放零件收回，或者换一个。",
+  "part.selected": "选中 {name}。",
+  "part.removed": "收回 {name}。",
+  "part.placed": "放下 {name}。还剩 {count} 个。",
+  "part.putAway": "收起了零件。",
+
+  "rotate.pick": "先选一个零件，再调整朝向",
+  "rotate.pickShort": "先选零件",
+  "rotate.announce": "{name} 朝 {deg}。",
+  "rotate.invalid": "先选一个零件，再调整朝向。",
+  "rotate.wheelsBalloons": "轮子和气球不用朝向。",
+
+  "toast.empty": "工作台是空的。先放一块木框当车身。",
+  "toast.noFrame": "没有木框，这堆零件连不成车。",
+  "toast.framesConnected": "木框要边对边连成一整块，再试跑。",
+  "toast.engineInside": "{name} 必须塞进空心木框。",
+  "toast.oneEngine": "一个木框只能塞一个引擎。",
+  "toast.topOutside": "{name} 要装在木框顶上，不能塞进框里。",
+  "toast.rocketEdge": "火箭要贴在木框边或框顶。",
+  "toast.wheelEdge": "轮子要贴在木框外侧相邻格。",
+  "toast.immobile": "它动不了：装轮子和引擎，或者装个火箭。",
+  "toast.pickFirst": "先在零件箱里挑一个零件。",
+  "toast.usedUp": "这种零件用完了。先收回一个，或者换别的。",
+  "toast.engineTakeBack": "引擎要塞进空心木框，先收回这个部件。",
+  "toast.mustInside": "{name} 必须塞进空心木框。",
+  "toast.notInside": "{name} 不能塞进木框，贴在框边或框顶。",
+  "toast.clipOutside": "{name} 要贴在木框外侧。",
+  "toast.topNotInside": "{name} 要装在木框顶上，不能塞进框里。",
+  "toast.mountTop": "{name} 要装在木框顶上。",
+  "toast.blueprintShort": "图纸需要的零件不够，先清空再试。",
+  "toast.blueprintDone": "图纸铺好了。点试跑，或者先改两笔。",
+  "toast.blueprintApplied": "已套用推荐图纸。",
+  "toast.flip": "翻车了。按 R 重来，或者回车间把重心调低。",
+  "toast.stuckRocket": "卡住了：按空格点燃火箭，或者按住右方向键再试。",
+  "toast.stuck": "卡住了：回车间改改轮子和重心。",
+  "toast.star": "捡到一颗星。",
+  "toast.rocketLit": "火箭点火。",
+  "toast.cleared": "零件全部收回。",
+  "toast.welcome": "欢迎来到造车车间。挑一关开工。",
+
+  "result.starsAria": "获得 {got} 颗星",
+  "result.allDone": "所有关卡的蛋糕都到手了。车间里的猪还想再折腾一版。",
+  "result.perfect": "三颗星全捡到了。猪表示这辆车还能再野一点。",
+  "result.zeroStars": "蛋糕到了，星星还在半路。回车间补点装备，再跑一趟。",
+  "result.someStars": "捡到 {got}/3 颗星。还有 {left} 颗落在半路，换套图纸可以再捡。",
+  "result.loseFall": "车掉出了场地。下一次把终点方向看准一点。",
+  "result.loseTitle": "车没到蛋糕",
+  "result.next": "下一关",
+  "result.workshop": "回车间",
+  "result.menu": "回关卡",
+  "result.retry": "再试一次",
+  "result.winNext": "蛋糕到手！",
+  "result.winLast": "全部通关！",
+  "result.note": "星星记录会留在这台设备上。",
+  "result.kicker": "第 {n} 关 · {name}",
+  "result.announceWin": "蛋糕到手，获得 {got} 颗星。",
+  "result.announceLose": "试跑失败。{copy}",
+
+  "sound.on": "音效：开",
+  "sound.off": "音效：关",
+  "sound.mute": "关闭音效",
+  "sound.unmute": "开启音效",
+  "sound.announceOn": "音效已开启。",
+  "sound.announceOff": "音效已关闭。",
+};
+
+const STRINGS: Record<Locale, Record<StringKey, string>> = { en, zh };
+
+const readLocale = (): Locale => {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === "zh" ? "zh" : "en";
+  } catch {
+    return "en";
+  }
+};
+
+export let locale: Locale = readLocale();
+
+export const getLocale = (): Locale => locale;
+
+export const setLocale = (next: Locale): void => {
+  locale = next;
+  document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // storage can be unavailable in private modes; the choice still applies for this session
+  }
+};
+
+export const t = (key: StringKey, vars?: Record<string, string | number>): string => {
+  const template = STRINGS[locale][key] ?? STRINGS.en[key] ?? key;
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match,
+  );
+};
+
+export const staticKey = (key: string): StringKey => key as StringKey;
+
+export const applyStaticI18n = (root: ParentNode = document): void => {
+  root.querySelectorAll<HTMLElement>("[data-i18n]").forEach((element) => {
+    element.textContent = t(staticKey(element.dataset.i18n ?? ""));
+  });
+  root.querySelectorAll<HTMLElement>("[data-i18n-aria]").forEach((element) => {
+    element.setAttribute("aria-label", t(staticKey(element.dataset.i18nAria ?? "")));
+  });
+  root.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((element) => {
+    element.setAttribute("title", t(staticKey(element.dataset.i18nTitle ?? "")));
+  });
+  root.querySelectorAll<HTMLMetaElement>("meta[data-i18n-content]").forEach((element) => {
+    element.setAttribute("content", t(staticKey(element.dataset.i18nContent ?? "")));
+  });
+  const title = document.querySelector<HTMLTitleElement>("title");
+  if (title) title.textContent = t("meta.title");
+  document.documentElement.lang = locale === "zh" ? "zh-CN" : "en";
+};

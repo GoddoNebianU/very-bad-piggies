@@ -1,3 +1,5 @@
+import type { StringKey } from "./i18n";
+
 export type PartKind =
   | "frame"
   | "wheel"
@@ -16,8 +18,8 @@ export type PartCategory = "structure" | "power" | "aero" | "gear";
 
 export interface PartDef {
   kind: PartKind;
-  name: string;
-  hint: string;
+  nameKey: StringKey;
+  hintKey: StringKey;
   mass: number;
   torque?: number;
   vertical?: number;
@@ -41,11 +43,11 @@ export const PART_ORDER: PartKind[] = [
 
 export const CATEGORY_ORDER: PartCategory[] = ["structure", "power", "aero", "gear"];
 
-export const CATEGORY_LABEL: Record<PartCategory, string> = {
-  structure: "骨架",
-  power: "动力",
-  aero: "飞行",
-  gear: "装置",
+export const CATEGORY_LABEL: Record<PartCategory, StringKey> = {
+  structure: "category.structure",
+  power: "category.power",
+  aero: "category.aero",
+  gear: "category.gear",
 };
 
 export const PART_CATEGORY: Record<PartKind, PartCategory> = {
@@ -74,70 +76,70 @@ export const ROT_LABELS = ["0°", "90°", "180°", "270°"] as const;
 export const PARTS: Record<PartKind, PartDef> = {
   frame: {
     kind: "frame",
-    name: "木框",
-    hint: "空心车身骨架。引擎塞进框里，轮子和火箭贴在框边，机翼、尾翼、气球和雨伞装在框顶。",
+    nameKey: "part.frame.name",
+    hintKey: "part.frame.hint",
     mass: 0.9,
   },
   wheel: {
     kind: "wheel",
-    name: "轮子",
-    hint: "贴在木框外侧相邻格，可以装在任意一边。",
+    nameKey: "part.wheel.name",
+    hintKey: "part.wheel.hint",
     mass: 0.6,
   },
   engineSmall: {
     kind: "engineSmall",
-    name: "小引擎",
-    hint: "塞进空心木框。轻，扭矩 3.0，够一辆轻车慢慢跑。",
+    nameKey: "part.engineSmall.name",
+    hintKey: "part.engineSmall.hint",
     mass: 0.55,
     torque: 3,
     vertical: 34,
   },
   engine: {
     kind: "engine",
-    name: "引擎",
-    hint: "塞进空心木框。扭矩 5.0，通用动力。",
+    nameKey: "part.engine.name",
+    hintKey: "part.engine.hint",
     mass: 0.85,
     torque: 5,
     vertical: 58,
   },
   engineBig: {
     kind: "engineBig",
-    name: "大引擎",
-    hint: "塞进空心木框。重，扭矩 8.2，爬坡和起飞靠它。",
+    nameKey: "part.engineBig.name",
+    hintKey: "part.engineBig.hint",
     mass: 1.25,
     torque: 8.2,
     vertical: 92,
   },
   balloon: {
     kind: "balloon",
-    name: "气球",
-    hint: "装在木框顶上。一直向上拽，两只就能把轻车拎起来。",
+    nameKey: "part.balloon.name",
+    hintKey: "part.balloon.hint",
     mass: 0.14,
   },
   rocket: {
     kind: "rocket",
-    name: "火箭",
-    hint: "贴在木框边或框顶。朝向决定冲的方向，点燃后飞一小段。",
+    nameKey: "part.rocket.name",
+    hintKey: "part.rocket.hint",
     mass: 0.5,
   },
   umbrella: {
     kind: "umbrella",
-    name: "雨伞",
-    hint: "装在木框顶上。张开后兜住空气，让车掉得慢一些。",
+    nameKey: "part.umbrella.name",
+    hintKey: "part.umbrella.hint",
     mass: 0.3,
   },
   wing: {
     kind: "wing",
-    name: "机翼",
-    hint: "装在木框顶上。速度越快升力越大，反装就是压风板。",
+    nameKey: "part.wing.name",
+    hintKey: "part.wing.hint",
     mass: 0.35,
     lift: 1.1,
     drag: 0.08,
   },
   tail: {
     kind: "tail",
-    name: "尾翼",
-    hint: "装在木框顶上。速度越快，越能把车头稳住。",
+    nameKey: "part.tail.name",
+    hintKey: "part.tail.hint",
     mass: 0.25,
     stability: 0.12,
     drag: 0.02,
