@@ -1,3 +1,11 @@
+import { BALLOON_ENVELOPE_MASS } from "./aero";
+import {
+  DETACHER_MASS,
+  ROPE_MASS,
+  SPRING_MASS,
+  TNT_MASS,
+  WELD_BREAK_WOOD,
+} from "./devices";
 import type { StringKey } from "./i18n";
 
 export type PartKind =
@@ -10,7 +18,11 @@ export type PartKind =
   | "rocket"
   | "umbrella"
   | "wing"
-  | "tail";
+  | "tail"
+  | "tnt"
+  | "spring"
+  | "detacher"
+  | "rope";
 
 export type DeviceKind = Exclude<PartKind, "frame" | "wheel">;
 export type EngineKind = "engineSmall" | "engine" | "engineBig";
@@ -23,9 +35,14 @@ export interface PartDef {
   mass: number;
   torque?: number;
   vertical?: number;
-  lift?: number;
-  drag?: number;
-  stability?: number;
+  propThrust?: number;
+  /** Collision half extents, m. Omitted for wheels, balloons, and ropes. */
+  hx?: number;
+  hy?: number;
+  /** Impulse that snaps a weld attached to this part, N·s. */
+  weldBreak?: number;
+  /** Radial blast impulse that destroys this part, N·s. */
+  blastBreak?: number;
 }
 
 export const PART_ORDER: PartKind[] = [
@@ -39,6 +56,10 @@ export const PART_ORDER: PartKind[] = [
   "umbrella",
   "wing",
   "tail",
+  "tnt",
+  "spring",
+  "detacher",
+  "rope",
 ];
 
 export const CATEGORY_ORDER: PartCategory[] = ["structure", "power", "aero", "gear"];
@@ -61,6 +82,10 @@ export const PART_CATEGORY: Record<PartKind, PartCategory> = {
   tail: "aero",
   rocket: "gear",
   umbrella: "gear",
+  tnt: "gear",
+  spring: "gear",
+  detacher: "gear",
+  rope: "gear",
 };
 
 export const isDeviceKind = (kind: PartKind): kind is DeviceKind => kind !== "frame" && kind !== "wheel";
@@ -79,6 +104,10 @@ export const PARTS: Record<PartKind, PartDef> = {
     nameKey: "part.frame.name",
     hintKey: "part.frame.hint",
     mass: 0.9,
+    hx: 0.29,
+    hy: 0.29,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
   },
   wheel: {
     kind: "wheel",
@@ -93,6 +122,11 @@ export const PARTS: Record<PartKind, PartDef> = {
     mass: 0.55,
     torque: 3,
     vertical: 34,
+    propThrust: 10,
+    hx: 0.23,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 10,
   },
   engine: {
     kind: "engine",
@@ -101,6 +135,11 @@ export const PARTS: Record<PartKind, PartDef> = {
     mass: 0.85,
     torque: 5,
     vertical: 58,
+    propThrust: 22,
+    hx: 0.23,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 10,
   },
   engineBig: {
     kind: "engineBig",
@@ -109,40 +148,95 @@ export const PARTS: Record<PartKind, PartDef> = {
     mass: 1.25,
     torque: 8.2,
     vertical: 92,
+    propThrust: 40,
+    hx: 0.23,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 10,
   },
   balloon: {
     kind: "balloon",
     nameKey: "part.balloon.name",
     hintKey: "part.balloon.hint",
-    mass: 0.14,
+    mass: BALLOON_ENVELOPE_MASS,
   },
   rocket: {
     kind: "rocket",
     nameKey: "part.rocket.name",
     hintKey: "part.rocket.hint",
     mass: 0.5,
+    hx: 0.13,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
   },
   umbrella: {
     kind: "umbrella",
     nameKey: "part.umbrella.name",
     hintKey: "part.umbrella.hint",
     mass: 0.3,
+    hx: 0.25,
+    hy: 0.17,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
   },
   wing: {
     kind: "wing",
     nameKey: "part.wing.name",
     hintKey: "part.wing.hint",
     mass: 0.35,
-    lift: 1.1,
-    drag: 0.08,
+    hx: 0.3,
+    hy: 0.1,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
   },
   tail: {
     kind: "tail",
     nameKey: "part.tail.name",
     hintKey: "part.tail.hint",
     mass: 0.25,
-    stability: 0.12,
-    drag: 0.02,
+    hx: 0.25,
+    hy: 0.1,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
+  },
+  tnt: {
+    kind: "tnt",
+    nameKey: "part.tnt.name",
+    hintKey: "part.tnt.hint",
+    mass: TNT_MASS,
+    hx: 0.29,
+    hy: 0.29,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
+  },
+  spring: {
+    kind: "spring",
+    nameKey: "part.spring.name",
+    hintKey: "part.spring.hint",
+    mass: SPRING_MASS,
+    hx: 0.23,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 10,
+  },
+  detacher: {
+    kind: "detacher",
+    nameKey: "part.detacher.name",
+    hintKey: "part.detacher.hint",
+    mass: DETACHER_MASS,
+    hx: 0.15,
+    hy: 0.15,
+    weldBreak: 8,
+    blastBreak: 6,
+  },
+  rope: {
+    kind: "rope",
+    nameKey: "part.rope.name",
+    hintKey: "part.rope.hint",
+    mass: ROPE_MASS,
+    weldBreak: 6,
+    blastBreak: 6,
   },
 };
 
@@ -202,6 +296,28 @@ export const PART_ICONS: Record<PartKind, string> = {
     <path d="M30.8 16.2c1.8 1.4 3 2.9 3.8 4.3-2.1.2-4.3.5-6.4 1" fill="var(--moss)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
     <path d="M6 25.5 20 22M6.8 24.5 20 20.5M8.5 23.4 20 18.4" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".4"/>
     <path d="M20 23.5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  tnt: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <rect x="6" y="10" width="28" height="22" rx="2.5" fill="var(--tomato)" stroke="currentColor" stroke-width="2.4"/>
+    <path d="M6 16h28M6 26h28" stroke="currentColor" stroke-width="2"/>
+    <path d="M18 4.5c1.8 2.4 4.2 2.4 6 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <text x="20" y="24.5" text-anchor="middle" font-family="Fredoka, sans-serif" font-size="8.4" font-weight="700" fill="currentColor">TNT</text>
+  </svg>`,
+  spring: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <rect x="7" y="29" width="26" height="5" rx="2" fill="var(--moss-2)" stroke="currentColor" stroke-width="2.2"/>
+    <path d="M12 29c0-4 16-4 16-8s-16-4-16-8 16-4 16-8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+    <rect x="8" y="4.5" width="24" height="4.6" rx="2" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.1"/>
+  </svg>`,
+  detacher: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <rect x="5" y="16" width="12" height="9" rx="2" fill="var(--moss-2)" stroke="currentColor" stroke-width="2.2"/>
+    <rect x="23" y="16" width="12" height="9" rx="2" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.2"/>
+    <path d="M17.5 20.5h5" stroke="currentColor" stroke-width="2.2" stroke-dasharray="2.4 2.2" stroke-linecap="round"/>
+    <path d="M12 12.5 17 8M28 12.5 23 8" stroke="var(--tomato)" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>`,
+  rope: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M8 10c6 0 4 20 10 20s4-20 10-20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M6 10h4M30 10h4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    <path d="M10 30c3-1 5-3 7-7" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/>
   </svg>`,
   tail: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
     <path d="M19.5 33V8.5c6.2 1.3 10.5 5.4 12.5 11.2-3.4-.4-6.2.2-8.4 1.8 2.1 2.2 3.2 5.2 3.2 8.8-2.6-2.5-5.5-3.7-8.7-3.7" fill="var(--moss)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>

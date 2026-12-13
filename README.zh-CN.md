@@ -117,12 +117,15 @@ bun run build   # vite build
 ├── src/
 │   ├── main.ts         # 状态机、建造校验、输入、关卡流程、存档
 │   ├── i18n.ts         # 中英文字典、语言持久化、静态 DOM 翻译
+│   ├── aero.ts         # 空气密度、气球、翼型、阻力与推力常量
 │   ├── physics.ts      # planck.js 世界、地形采样、车辆装配与每步推进
 │   ├── render.ts       # Canvas 2D 场景、车辆、地形、粒子与建造视图
 │   ├── levels.ts       # 四个关卡的地形、星星、库存与推荐图纸
 │   ├── parts.ts        # 零件定义、分类、质量与图标
 │   ├── audio.ts        # WebAudio 合成音效与引擎声
 │   └── style.css       # 设计令牌、布局、响应式与动效
+├── AERO-DESIGN.md      # 浮力、机翼/尾翼、阻力与推力设计及验收矩阵
+├── tests/              # bun test：纯物理/气动测试
 ├── assets/fonts/       # Fredoka woff2
 ├── screenshots/        # README 用的实际运行截图
 ├── server.js           # dist/ 静态服务器
@@ -135,7 +138,7 @@ bun run build   # vite build
 
 - 建造网格 8×6，格边长 0.62m；重力 15.5m/s²；车辆由 planck.js 刚体与轮轴 RevoluteJoint 组成。
 - 车辆世界以固定 1/60s 累积步进，渲染帧只做插值式相机跟随，物理结果不随刷新率变化。
-- 引擎扭矩 3.0 / 5.0 / 8.2，垂直推力 34 / 58 / 92；气球升力 55，火箭推力 46，机翼升力系数 1.1、阻力 0.08。
+- 引擎扭矩 3.0 / 5.0 / 8.2，螺旋桨推力 10 / 22 / 40，垂直推力 34 / 58 / 92。气球是系在 1.15 米绳上的独立浮体（浮力 43.3 N，净升力 38.6 N/只）；机翼面积 0.75 m²、14° 失速，尾翼面积 0.90 m²，火箭推力 55 N。完整模型见 `AERO-DESIGN.md`。
 - 关卡数据是纯 TypeScript：`terrain` 为控制点，`Terrain.height()` 用 Catmull-Rom 式三次插值采样，渲染与碰撞共用同一条曲线。
 - 关卡按顺序解锁：通过上一关即可（不要求星级），0 星通关也会写入进度。进度键为 `piggies-workshop/progress/v1`，语言键为 `piggies-workshop/lang/v1`。
 

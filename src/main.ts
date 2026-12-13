@@ -17,9 +17,13 @@ import {
 import {
   Terrain,
   assembleVehicle,
+  cutRopes,
+  engageDetachers,
   isConnected,
+  releaseSprings,
   seatWorld,
   stepVehicle,
+  triggerTnt,
   vehiclePoint,
   type Vehicle,
 } from "./physics";
@@ -94,7 +98,12 @@ const blueprintBtn = byId<HTMLButtonElement>("blueprintBtn");
 const launchBtn = byId<HTMLButtonElement>("launchBtn");
 const runDock = byId<HTMLElement>("runDock");
 const rocketBtn = byId<HTMLButtonElement>("rocketBtn");
+const tntBtn = byId<HTMLButtonElement>("tntBtn");
+const detacherBtn = byId<HTMLButtonElement>("detacherBtn");
+const springBtn = byId<HTMLButtonElement>("springBtn");
+const ropeBtn = byId<HTMLButtonElement>("ropeBtn");
 const partsBtn = byId<HTMLButtonElement>("partsBtn");
+const aeroBtn = byId<HTMLButtonElement>("aeroBtn");
 const partsPanel = byId<HTMLElement>("partsPanel");
 const partsList = byId<HTMLElement>("partsList");
 const closePartsBtn = byId<HTMLButtonElement>("closePartsBtn");
@@ -154,6 +163,7 @@ let selected: PartKind | null = null;
 let activeCategory: PartCategory = "structure";
 let placementRot = 0;
 let hover: { col: number; row: number } | null = null;
+let ropeAnchor: { col: number; row: number } | null = null;
 let vehicle: Vehicle | null = null;
 let run: RunState | null = null;
 let camera = { x: 3, y: 1 };
@@ -161,6 +171,7 @@ let insets: Insets = { top: 150, bottom: 180 };
 let viewport = { w: window.innerWidth, h: window.innerHeight };
 let buttonDrive = 0;
 let keyDrive = 0;
+let showAero = false;
 let clock = 0;
 let lastFrame = performance.now();
 let toastTimer = 0;
@@ -188,6 +199,22 @@ const wheelAt = (cell: { col: number; row: number }) =>
 const rocketAt = (cell: { col: number; row: number }) =>
   parts.find((part) => part.kind === "rocket" && part.col === cell.col && part.row === cell.row);
 
+const edgeGearAt = (cell: { col: number; row: number }) =>
+  parts.find(
+    (part) =>
+      (part.kind === "tnt" || part.kind === "spring" || part.kind === "detacher") &&
+      part.col === cell.col &&
+      part.row === cell.row,
+  );
+
+const ropeAt = (cell: { col: number; row: number }) =>
+  parts.find(
+    (part) =>
+      part.kind === "rope" &&
+      ((part.col === cell.col && part.row === cell.row) ||
+        (part.linkCol === cell.col && part.linkRow === cell.row)),
+  );
+
 const adjacentFrame = (cell: { col: number; row: number }, frames = new Set(
   parts.filter((part) => part.kind === "frame").map((part) => cellKey(part.col, part.row)),
 )) =>
@@ -207,6 +234,7 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
   const engineCells = new Set<string>();
   const top: PlacedPart[] = [];
   const rockets: PlacedPart[] = [];
+  const ropes: PlacedPart[] = [];
   const occupied = new Set<string>();
 
   for (const part of input) {
@@ -224,6 +252,8 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
       engines.push({ ...part });
     } else if (isTopMountedKind(part.kind)) {
       top.push({ ...part });
+    } else if (part.kind === "rope") {
+      if (part.linkCol !== undefined && part.linkRow !== undefined) ropes.push({ ...part });
     } else {
       rockets.push({ ...part });
     }
@@ -283,6 +313,15 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
     if (!adjacentFrame(wheel, frameCells)) continue;
     occupied.add(key);
     result.push(wheel);
+  }
+
+  const occupiedCells = new Set(result.map((part) => cellKey(part.col, part.row)));
+  for (const rope of ropes) {
+    const start = cellKey(rope.col, rope.row);
+    const end = cellKey(rope.linkCol!, rope.linkRow!);
+    if (start === end) continue;
+    if (!occupiedCells.has(start) || !occupiedCells.has(end)) continue;
+    result.push(rope);
   }
 
   return result;
@@ -439,6 +478,14 @@ const componentEntries = () => {
   const entries: Array<{ part: Vehicle["parts"][number]; index: number; label: string }> = [];
   vehicle.parts.forEach((part, index) => {
     if (!isDeviceKind(part.kind)) return;
+    if (
+      part.kind === "tnt" ||
+      part.kind === "spring" ||
+      part.kind === "detacher" ||
+      part.kind === "rope"
+    ) {
+      return;
+    }
     const next = (counts.get(part.kind) ?? 0) + 1;
     counts.set(part.kind, next);
     entries.push({ part, index, label: `${partName(part.kind)} ${next}` });
@@ -505,8 +552,27 @@ const syncRunControls = () => {
       ? t("run.lit")
       : `${t("run.rocket")} <span class="rocket-count" id="rocketCount">${activeRockets}</span>`;
   }
+  const tnts = vehicle?.tnts.filter((part) => !part.destroyed && part.attached).length ?? 0;
+  const detachers =
+    vehicle?.detachers.filter((part) => !part.destroyed && part.attached).length ?? 0;
+  const springs = vehicle?.springs.filter((spring) => !spring.released && spring.cooldown <= 0)
+    .length ?? 0;
+  const ropes = vehicle?.ropes.length ?? 0;
+  tntBtn.hidden = tnts === 0;
+  detacherBtn.hidden = detachers === 0;
+  springBtn.hidden = springs === 0;
+  ropeBtn.hidden = ropes === 0;
+  tntBtn.disabled = !active;
+  detacherBtn.disabled = !active;
+  springBtn.disabled = !active;
+  ropeBtn.disabled = !active;
   for (const button of driveButtons) button.disabled = !active;
-  runHint.textContent = activeRockets > 0 ? t("run.hintRocket") : t("run.hintNoRocket");
+  const hasDevice = tnts > 0 || detachers > 0 || springs > 0 || ropes > 0;
+  runHint.textContent = activeRockets > 0
+    ? t("run.hintRocket")
+    : hasDevice
+      ? t("run.hintDevices")
+      : t("run.hintNoRocket");
   restartBtn.disabled = !run;
   workshopBtn.disabled = !run;
   renderPartsPanel();
@@ -609,6 +675,24 @@ const updateBuildTip = () => {
     buildTip.textContent = t("build.tipTail");
     return;
   }
+  if (kind === "tnt") {
+    buildTip.textContent = t("build.tipTnt");
+    return;
+  }
+  if (kind === "spring") {
+    buildTip.textContent = t("build.tipSpring", { deg });
+    return;
+  }
+  if (kind === "detacher") {
+    buildTip.textContent = t("build.tipDetacher");
+    return;
+  }
+  if (kind === "rope") {
+    buildTip.textContent = ropeAnchor
+      ? t("build.tipRopeSecond")
+      : t("build.tipRopeFirst");
+    return;
+  }
   buildTip.textContent = t("build.tipOther");
 };
 
@@ -616,6 +700,7 @@ const setCategory = (category: PartCategory) => {
   activeCategory = category;
   selected = firstAvailableInCategory(category);
   placementRot = 0;
+  ropeAnchor = null;
   renderInventory();
   updateBuildTip();
   audio.click();
@@ -707,6 +792,7 @@ const loadLevel = (index: number) => {
   activeCategory = categoriesForLevel()[0] ?? "structure";
   selected = firstAvailableInCategory(activeCategory);
   placementRot = 0;
+  ropeAnchor = null;
   hover = { col: 3, row: 2 };
   vehicle = null;
   run = null;
@@ -751,7 +837,10 @@ const validateBuild = (): boolean => {
     toast(t("toast.noFrame"));
     return false;
   }
-  if (!isConnected(frames)) {
+  const structural = parts.filter(
+    (part) => part.kind !== "wheel" && part.kind !== "balloon" && part.kind !== "rope",
+  );
+  if (!isConnected(structural)) {
     toast(t("toast.framesConnected"));
     return false;
   }
@@ -774,9 +863,23 @@ const validateBuild = (): boolean => {
       return false;
     }
   }
-  for (const rocket of parts.filter((part) => part.kind === "rocket")) {
+  for (const rocket of parts.filter(
+    (part) =>
+      part.kind === "rocket" ||
+      part.kind === "tnt" ||
+      part.kind === "spring" ||
+      part.kind === "detacher",
+  )) {
     if (frameAt(rocket) || !adjacentFrame(rocket)) {
-      toast(t("toast.rocketEdge"));
+      toast(t("toast.gearEdge", { name: partName(rocket.kind) }));
+      return false;
+    }
+  }
+  for (const rope of parts.filter((part) => part.kind === "rope")) {
+    if (rope.linkCol === undefined || rope.linkRow === undefined) continue;
+    const span = Math.abs(rope.col - rope.linkCol) + Math.abs(rope.row - rope.linkRow);
+    if (span > 4) {
+      toast(t("toast.ropeTooLong"));
       return false;
     }
   }
@@ -841,6 +944,11 @@ const launch = () => {
   announce(t("level.start", { n: levelIndex + 1, name: t(level.nameKey) }));
 };
 
+const setAero = (open: boolean) => {
+  showAero = open;
+  aeroBtn.setAttribute("aria-pressed", String(open));
+};
+
 const updateDriveVisual = () => {
   const drive = buttonDrive || keyDrive;
   for (const button of driveButtons) {
@@ -859,6 +967,61 @@ const fireRocket = () => {
   syncRunControls();
   audio.rocket();
   announce(t("toast.rocketLit"));
+};
+
+const fireTnt = () => {
+  if (!run || !vehicle || run.status !== "running") return;
+  for (const part of vehicle.tnts) {
+    if (part.destroyed || !part.body) continue;
+    const position = part.body.getPosition();
+    for (let index = 0; index < 9; index++) {
+      addParticle({
+        x: position.x + (Math.random() - 0.5) * 0.4,
+        y: position.y + (Math.random() - 0.5) * 0.4,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() - 0.5) * 6,
+        life: 0.5 + Math.random() * 0.5,
+        maxLife: 1,
+        size: 0.08 + Math.random() * 0.1,
+        color: "rgba(184, 67, 44, ALPHA)",
+        kind: "spark",
+        angle: 0,
+        spin: 0,
+      });
+    }
+  }
+  const count = triggerTnt(vehicle);
+  if (count === 0) return;
+  syncRunControls();
+  audio.rocket();
+  announce(t("toast.tntLit", { count }));
+};
+
+const fireDetachers = () => {
+  if (!run || !vehicle || run.status !== "running") return;
+  const count = engageDetachers(vehicle);
+  if (count === 0) return;
+  syncRunControls();
+  audio.click();
+  announce(t("toast.detached", { count }));
+};
+
+const fireSprings = () => {
+  if (!run || !vehicle || run.status !== "running") return;
+  const count = releaseSprings(vehicle);
+  if (count === 0) return;
+  syncRunControls();
+  audio.click();
+  announce(t("toast.springs", { count }));
+};
+
+const cutVehicleRopes = () => {
+  if (!run || !vehicle || run.status !== "running") return;
+  const count = cutRopes(vehicle);
+  if (count === 0) return;
+  syncRunControls();
+  audio.click();
+  announce(t("toast.ropesCut", { count }));
 };
 
 const addParticle = (particle: Particle) => {
@@ -915,7 +1078,11 @@ const updateCamera = (dt: number) => {
     level.spawnX + 3,
     Math.min(level.goalX + 3, vehicle.x + Math.max(-1.5, Math.min(3.2, vehicle.vx * 0.4))),
   );
-  const targetY = Math.max(terrain.height(vehicle.x) + 0.35, vehicle.y - 3);
+  const highestBalloon = vehicle.balloons.reduce((top, part) => {
+    const position = part.active ? part.balloonBody?.getPosition() : undefined;
+    return position ? Math.max(top, position.y) : top;
+  }, vehicle.y);
+  const targetY = Math.max(terrain.height(vehicle.x) + 0.35, highestBalloon - 3);
   const ease = reducedMotion ? 1 : Math.min(1, dt * 4);
   camera.x += (targetX - camera.x) * ease;
   camera.y += (targetY - camera.y) * Math.min(1, dt * 3);
@@ -1196,6 +1363,7 @@ const frame = (now: number) => {
         rocketOn: run.rocketOn,
         won: run.status === "won",
         reduced: reducedMotion,
+        debug: showAero,
       },
       insets,
     );
@@ -1204,7 +1372,15 @@ const frame = (now: number) => {
 };
 
 const removePart = (part: PlacedPart) => {
-  parts = parts.filter((entry) => entry !== part);
+  parts = parts.filter(
+    (entry) =>
+      entry !== part &&
+      !(
+        entry.kind === "rope" &&
+        ((entry.col === part.col && entry.row === part.row) ||
+          (entry.linkCol === part.col && entry.linkRow === part.row))
+      ),
+  );
   toastEl.classList.remove("is-visible");
   audio.remove();
   announce(t("part.removed", { name: partName(part.kind) }));
@@ -1212,14 +1388,19 @@ const removePart = (part: PlacedPart) => {
   updateBuildTip();
 };
 
-const addPart = (kind: PartKind, cell: { col: number; row: number }) => {
+const addPart = (
+  kind: PartKind,
+  cell: { col: number; row: number },
+  link?: { col: number; row: number },
+) => {
   parts = [
     ...parts,
     {
       kind,
       col: cell.col,
       row: cell.row,
-      rot: kind === "wheel" ? 0 : placementRot,
+      rot: kind === "wheel" || kind === "rope" ? 0 : placementRot,
+      ...(link ? { linkCol: link.col, linkRow: link.row } : {}),
     },
   ];
   toastEl.classList.remove("is-visible");
@@ -1236,9 +1417,11 @@ const placeAt = (cell: { col: number; row: number }) => {
   const top = topAt(cell);
   const wheel = wheelAt(cell);
   const rocket = rocketAt(cell);
+  const gear = edgeGearAt(cell);
+  const rope = ropeAt(cell);
 
   if (!selected) {
-    const existing = top ?? engine ?? wheel ?? rocket ?? frame;
+    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? frame ?? rope;
     if (!existing) {
       toast(t("toast.pickFirst"));
       return;
@@ -1253,8 +1436,56 @@ const placeAt = (cell: { col: number; row: number }) => {
   }
 
   const kind = selected;
+  if (kind === "rope") {
+    const anchorPart = frame ?? engine ?? top ?? wheel ?? rocket ?? gear;
+    if (!anchorPart) {
+      toast(t("toast.ropeAnchor"));
+      return;
+    }
+    if (!ropeAnchor) {
+      ropeAnchor = { col: cell.col, row: cell.row };
+      audio.click();
+      renderInventory();
+      updateBuildTip();
+      announce(t("toast.ropeAnchored"));
+      return;
+    }
+    if (ropeAnchor.col === cell.col && ropeAnchor.row === cell.row) {
+      ropeAnchor = null;
+      audio.click();
+      renderInventory();
+      updateBuildTip();
+      announce(t("toast.ropeAnchorCleared"));
+      return;
+    }
+    if (Math.abs(cell.col - ropeAnchor.col) + Math.abs(cell.row - ropeAnchor.row) > 4) {
+      toast(t("toast.ropeTooLong"));
+      return;
+    }
+    const existingRope = parts.find(
+      (entry) =>
+        entry.kind === "rope" &&
+        ((entry.col === ropeAnchor!.col &&
+          entry.row === ropeAnchor!.row &&
+          entry.linkCol === cell.col &&
+          entry.linkRow === cell.row) ||
+          (entry.col === cell.col &&
+            entry.row === cell.row &&
+            entry.linkCol === ropeAnchor!.col &&
+            entry.linkRow === ropeAnchor!.row)),
+    );
+    if (existingRope) {
+      removePart(existingRope);
+      ropeAnchor = null;
+      return;
+    }
+    addPart("rope", ropeAnchor, { col: cell.col, row: cell.row });
+    ropeAnchor = null;
+    return;
+  }
+
   if (kind === "frame") {
-    const existing = top ?? engine ?? wheel ?? rocket ?? frame;
+    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? frame;
     if (existing) {
       removePart(existing);
       return;
@@ -1268,7 +1499,7 @@ const placeAt = (cell: { col: number; row: number }) => {
       removePart(engine);
       return;
     }
-    if (top || wheel || rocket) {
+    if (top || wheel || rocket || gear) {
       toast(t("toast.engineTakeBack"));
       return;
     }
@@ -1280,9 +1511,9 @@ const placeAt = (cell: { col: number; row: number }) => {
     return;
   }
 
-  if (kind === "wheel" || kind === "rocket") {
-    if (wheel || rocket || top) {
-      removePart(wheel ?? rocket ?? top!);
+  if (kind === "wheel" || kind === "rocket" || kind === "tnt" || kind === "spring" || kind === "detacher") {
+    if (wheel || rocket || gear || top) {
+      removePart(wheel ?? rocket ?? gear ?? top!);
       return;
     }
     if (frame || engine) {
@@ -1298,8 +1529,8 @@ const placeAt = (cell: { col: number; row: number }) => {
   }
 
   if (isTopMountedKind(kind)) {
-    if (top || wheel || rocket) {
-      removePart(top ?? wheel ?? rocket!);
+    if (top || wheel || rocket || gear) {
+      removePart(top ?? wheel ?? rocket ?? gear!);
       return;
     }
     if (frame || engine) {
@@ -1320,7 +1551,7 @@ const rotatePlacement = () => {
     toast(t("rotate.invalid"));
     return;
   }
-  if (selected === "wheel" || selected === "balloon") {
+  if (selected === "wheel" || selected === "balloon" || selected === "rope") {
     toast(t("rotate.wheelsBalloons"));
     return;
   }
@@ -1346,6 +1577,7 @@ const useBlueprint = () => {
   activeCategory = categoriesForLevel()[0] ?? "structure";
   selected = null;
   placementRot = 0;
+  ropeAnchor = null;
   hover = null;
   audio.place();
   renderInventory();
@@ -1388,6 +1620,7 @@ clearBtn.addEventListener("click", () => {
   ensureCategory();
   selected = firstAvailableInCategory(activeCategory);
   placementRot = 0;
+  ropeAnchor = null;
   hover = null;
   audio.remove();
   renderInventory();
@@ -1417,6 +1650,14 @@ workshopBtn.addEventListener("click", () => {
   backToWorkshop();
 });
 rocketBtn.addEventListener("click", fireRocket);
+tntBtn.addEventListener("click", fireTnt);
+detacherBtn.addEventListener("click", fireDetachers);
+springBtn.addEventListener("click", fireSprings);
+ropeBtn.addEventListener("click", cutVehicleRopes);
+aeroBtn.addEventListener("click", () => {
+  setAero(!showAero);
+  announce(t(showAero ? "debug.on" : "debug.off"));
+});
 partsBtn.addEventListener("click", () => {
   audio.click();
   setPartsPanel(partsPanel.hidden);
@@ -1440,6 +1681,7 @@ inventory.addEventListener("click", (event) => {
   const kind = button.dataset.kind as PartKind;
   if (selected !== kind) placementRot = 0;
   selected = selected === kind ? null : kind;
+  ropeAnchor = null;
   audio.click();
   renderInventory();
   updateBuildTip();
@@ -1555,6 +1797,32 @@ window.addEventListener("keydown", (event) => {
       event.preventDefault();
       return;
     }
+    if (event.key === "g" || event.key === "G") {
+      setAero(!showAero);
+      announce(t(showAero ? "debug.on" : "debug.off"));
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "t" || event.key === "T") {
+      fireTnt();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "c" || event.key === "C") {
+      fireDetachers();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "f" || event.key === "F") {
+      fireSprings();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "x" || event.key === "X") {
+      cutVehicleRopes();
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape") {
       if (!partsPanel.hidden) {
         setPartsPanel(false);
@@ -1653,4 +1921,53 @@ setMode("menu");
 applyStaticI18n();
 syncLanguage();
 announce(t("toast.welcome"));
+
+// Read-only snapshot used by the automated browser checks and screenshots.
+declare global {
+  interface Window {
+    __piggies?: () => unknown;
+  }
+}
+
+window.__piggies = () => ({
+  mode,
+  level: level.id,
+  levelIndex,
+  status: run?.status ?? null,
+  time: run?.time ?? 0,
+  x: vehicle?.x ?? null,
+  y: vehicle?.y ?? null,
+  angle: vehicle?.angle ?? null,
+  vx: vehicle?.vx ?? null,
+  vy: vehicle?.vy ?? null,
+  grounded: vehicle?.grounded ?? null,
+  telemetry: vehicle ? { ...vehicle.telemetry } : null,
+  balloonState: vehicle?.balloons.map((part) => {
+    const position = part.balloonBody?.getPosition();
+    return { active: part.active, x: position?.x ?? null, y: position?.y ?? null };
+  }) ?? [],
+  wingState: vehicle?.wings.map((part) => ({ active: part.active })) ?? [],
+  partCount: parts.length,
+  bodyCount: vehicle?.telemetry.bodyCount ?? 0,
+  weldCount: vehicle?.telemetry.weldCount ?? 0,
+  brokenCount: vehicle?.telemetry.broken ?? 0,
+  debrisCount: vehicle?.telemetry.debrisCount ?? 0,
+  tntState:
+    vehicle?.tnts.map((part) => ({ destroyed: part.destroyed, attached: part.attached })) ?? [],
+  springState:
+    vehicle?.springs.map((spring) => ({
+      compression: spring.compression,
+      released: spring.released,
+    })) ?? [],
+  ropeState: vehicle?.ropes.map((rope) => ({ cut: rope.cut, maxLength: rope.maxLength })) ?? [],
+  deviceState: vehicle
+    ? {
+        tnt: vehicle.tnts.filter((part) => !part.destroyed).length,
+        detacher: vehicle.detachers.filter((part) => !part.destroyed).length,
+        spring: vehicle.springs.length,
+        rope: vehicle.ropes.length,
+      }
+    : null,
+});
+
 requestAnimationFrame(frame);

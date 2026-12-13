@@ -7,6 +7,9 @@ export interface PlacedPart {
   row: number;
   /** quarter turns, clockwise in screen space: 0, 1, 2, 3 */
   rot?: number;
+  /** Rope only: the second anchor cell. */
+  linkCol?: number;
+  linkRow?: number;
 }
 
 export interface StarSpec {
@@ -39,7 +42,7 @@ export const LEVELS: Level[] = [
     hintKey: "level.mud-run.hint",
     goalX: 52,
     spawnX: 1.4,
-    inventory: { frame: 4, wheel: 2, engine: 1 },
+    inventory: { frame: 4, wheel: 2, engine: 1, tnt: 1, spring: 1, detacher: 1, rope: 1 },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -76,7 +79,20 @@ export const LEVELS: Level[] = [
     hintKey: "level.gap-post.hint",
     goalX: 46,
     spawnX: 1.4,
-    inventory: { frame: 6, wheel: 2, engineSmall: 1, engine: 1, engineBig: 1, balloon: 2, rocket: 1, umbrella: 1 },
+    inventory: {
+      frame: 6,
+      wheel: 2,
+      engineSmall: 1,
+      engine: 1,
+      engineBig: 1,
+      balloon: 2,
+      rocket: 1,
+      umbrella: 1,
+      tnt: 1,
+      spring: 1,
+      detacher: 1,
+      rope: 1,
+    },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -109,8 +125,8 @@ export const LEVELS: Level[] = [
       { kind: "wheel", col: 6, row: 3 },
       { kind: "engine", col: 3, row: 2 },
       { kind: "umbrella", col: 2, row: 1 },
+      { kind: "balloon", col: 3, row: 1 },
       { kind: "balloon", col: 4, row: 1 },
-      { kind: "balloon", col: 5, row: 1 },
       { kind: "rocket", col: 6, row: 1 },
     ],
   },
@@ -121,7 +137,20 @@ export const LEVELS: Level[] = [
     hintKey: "level.summit-cake.hint",
     goalX: 52,
     spawnX: 1.4,
-    inventory: { frame: 6, wheel: 2, engineSmall: 1, engine: 1, engineBig: 1, balloon: 1, rocket: 2, umbrella: 1 },
+    inventory: {
+      frame: 6,
+      wheel: 2,
+      engineSmall: 1,
+      engine: 1,
+      engineBig: 1,
+      balloon: 1,
+      rocket: 2,
+      umbrella: 1,
+      tnt: 1,
+      spring: 1,
+      detacher: 1,
+      rope: 1,
+    },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -178,6 +207,10 @@ export const LEVELS: Level[] = [
       umbrella: 1,
       wing: 2,
       tail: 1,
+      tnt: 1,
+      spring: 1,
+      detacher: 1,
+      rope: 1,
     },
     terrain: [
       [-12, 9],
@@ -210,9 +243,9 @@ export const LEVELS: Level[] = [
       { kind: "wheel", col: 1, row: 3 },
       { kind: "wheel", col: 6, row: 3 },
       { kind: "engineBig", col: 3, row: 2 },
-      { kind: "wing", col: 2, row: 1 },
+      { kind: "tail", col: 1, row: 1 },
       { kind: "wing", col: 3, row: 1 },
-      { kind: "tail", col: 4, row: 1 },
+      { kind: "wing", col: 4, row: 1 },
       { kind: "rocket", col: 5, row: 1 },
     ],
   },

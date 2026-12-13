@@ -228,6 +228,10 @@ button {
   font-size: 14px;
 }
 
+#aeroBtn[aria-pressed="true"] {
+  background: var(--moss);
+}
+
 .btn-primary {
   color: var(--paper);
   background: var(--ink);

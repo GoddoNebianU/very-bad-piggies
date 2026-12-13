@@ -117,12 +117,15 @@ Latest measured results:
 ├── src/
 │   ├── main.ts         # State machine, build validation, input, level flow, saves
 │   ├── i18n.ts         # EN / 中文 dictionary, locale persistence, static DOM translation
+│   ├── aero.ts         # Air density, balloons, airfoils, drag, thrust constants
 │   ├── physics.ts      # planck.js world, terrain sampling, vehicle assembly, stepping
 │   ├── render.ts       # Canvas 2D scene, cart, terrain, particles, build view
 │   ├── levels.ts       # Four levels: terrain, stars, inventory, blueprints
 │   ├── parts.ts        # Part definitions, categories, mass, icons
 │   ├── audio.ts        # WebAudio synthesis and engine sound
 │   └── style.css       # Design tokens, layout, responsive rules, motion
+├── AERO-DESIGN.md      # Buoyancy, wing/tail, drag and thrust design + acceptance matrix
+├── tests/              # bun test: pure physics/aero checks
 ├── assets/fonts/       # Fredoka woff2
 ├── screenshots/        # Real runtime screenshots used above
 ├── server.js           # Static server for dist/
@@ -135,7 +138,7 @@ Latest measured results:
 
 - Build grid is 8×6 with a 0.62m cell; gravity is 15.5m/s²; the cart is a planck.js body with revolute wheel joints.
 - The physics world advances in fixed 1/60s steps; rendering only interpolates the camera, so results do not depend on refresh rate.
-- Engine torque is 3.0 / 5.0 / 8.2 with vertical thrust 34 / 58 / 92; balloon lift is 55, rocket thrust 46, wing lift 1.1 with 0.08 drag.
+- Engine torque is 3.0 / 5.0 / 8.2 with propeller thrust 10 / 22 / 40 and lift-fan thrust 34 / 58 / 92. Balloons are real buoyant bodies on 1.15 m tethers (43.3 N of buoyancy, 38.6 N net lift each), wings use a 14° stall airfoil with 0.75 m² area, the tail is a 0.90 m² stabiliser, and rockets push 55 N. The full model is in `AERO-DESIGN.md`.
 - Level terrain is a list of control points; `Terrain.height()` samples a cubic Catmull-Rom-style curve shared by rendering and collision.
 - Levels unlock in order: clearing the previous level (even with zero stars) writes progress. Progress key: `piggies-workshop/progress/v1`; language key: `piggies-workshop/lang/v1`.
 

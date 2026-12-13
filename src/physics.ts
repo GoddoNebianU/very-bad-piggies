@@ -1,16 +1,84 @@
-import { Box, Chain, Circle, RevoluteJoint, Vec2, World, type Body } from "planck";
+import {
+  Box,
+  Chain,
+  Circle,
+  DistanceJoint,
+  PrismaticJoint,
+  RevoluteJoint,
+  RopeJoint,
+  Vec2,
+  WeldJoint,
+  World,
+  type Body,
+  type Joint,
+} from "planck";
+import {
+  BALLOON_DRAG_CDA,
+  BALLOON_ENVELOPE_MASS,
+  BALLOON_HELIUM_MASS,
+  BALLOON_RADIUS,
+  BALLOON_ROPE_LENGTH,
+  CHASSIS_DRAG_CDA,
+  GRAVITY,
+  ROCKET_THRUST,
+  TAIL,
+  UMBRELLA_DRAG_CDA,
+  WHEEL_DRAG_CDA,
+  WING,
+  WING_INCIDENCE,
+  airfoilForces,
+  balloonBuoyancy,
+  quadraticDrag,
+} from "./aero";
+import {
+  DETACHER_IMPULSE,
+  ROPE_BREAK_TENSION,
+  ROPE_MASS,
+  ROPE_SLACK,
+  SPRING_BODY_MASS,
+  SPRING_CUP_MASS,
+  SPRING_DAMPING,
+  SPRING_KNEE,
+  SPRING_K1,
+  SPRING_K2,
+  SPRING_L0,
+  SPRING_RELEASE_COOLDOWN,
+  SPRING_TRAVEL,
+  TNT_CHAIN_DELAY,
+  TNT_MAX_DELTA_V,
+  TNT_RADIUS,
+  TNT_TRIGGER_IMPULSE,
+  blastImpulse,
+  springForce,
+  springReleaseImpulse,
+  springPotential,
+} from "./devices";
 import { isDeviceKind, isEngineKind, PARTS, type PartKind } from "./parts";
 import type { PlacedPart } from "./levels";
 
+export { GRAVITY } from "./aero";
 export const CELL = 0.62;
-export const GRAVITY = 15.5;
 export const WHEEL_RADIUS = 0.3;
 
 const FIXED_DT = 1 / 60;
-const BALLOON_LIFT = 55;
-const ROCKET_THRUST = 46;
-const ENGINE_WHEEL_SPEED = 18;
+const ENGINE_WHEEL_SPEED = 48;
 const VERTICAL_THRUST = 58;
+const BALLOON_MASS = BALLOON_ENVELOPE_MASS + BALLOON_HELIUM_MASS;
+const VELOCITY_LIMIT = 46;
+const MAX_DEBRIS = 24;
+const DEBRIS_LIFETIME = 14;
+
+const CUP_DIRS: ReadonlyArray<readonly [number, number]> = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+];
+
+const qDir = (quarter: number): Vec2 => {
+  const [dx, dy] = CUP_DIRS[((quarter % 4) + 4) % 4];
+  return Vec2(dx, -dy);
+};
 
 interface TerrainNode {
   x: number;
@@ -54,14 +122,96 @@ export class Terrain {
   }
 }
 
+export interface SpringState {
+  part: LocalPart;
+  joint: PrismaticJoint;
+  base: Body;
+  cup: Body;
+  axis: Vec2;
+  compression: number;
+  released: boolean;
+  cooldown: number;
+}
+
 export interface LocalPart {
   kind: PartKind;
+  col: number;
+  row: number;
+  nodeId: number;
   ox: number;
   oy: number;
   quarter: number;
   spin: number;
   active: boolean;
+  attached: boolean;
+  destroyed: boolean;
+  body?: Body;
   wheelBody?: Body;
+  balloonBody?: Body;
+  cupBody?: Body;
+  spring?: SpringState;
+  detachedAt?: number;
+}
+
+export interface WeldEdge {
+  id: number;
+  joint: WeldJoint;
+  a: LocalPart;
+  b: LocalPart;
+  aBody: Body;
+  bBody: Body;
+  breakImpulse: number;
+  broken: boolean;
+}
+
+export interface RopeLink {
+  part: LocalPart;
+  joint: RopeJoint;
+  aBody: Body;
+  bBody: Body;
+  localA: Vec2;
+  localB: Vec2;
+  maxLength: number;
+  cut: boolean;
+  cutQueued: boolean;
+}
+
+export interface VehicleGraph {
+  nodes: LocalPart[];
+  welds: WeldEdge[];
+  root: Body;
+  envelopeBodies: Body[];
+}
+
+export interface AeroTelemetry {
+  /** Chassis speed through the air, m/s. */
+  airspeed: number;
+  /** Mean wing angle of attack, radians. */
+  aoa: number;
+  /** Total lift from wings and tail, N. */
+  lift: number;
+  /** Total aerodynamic drag, N. */
+  drag: number;
+  /** Gross buoyancy from active balloons, N. */
+  buoyancy: number;
+  /** Buoyancy minus the weight of the gas and envelopes, N. */
+  netBuoyancy: number;
+  /** Attached chassis + wheels + balloon envelopes, kg. */
+  mass: number;
+  /** Propeller + rocket + lift-fan thrust, N. */
+  thrust: number;
+  /** Thrust-to-weight ratio. */
+  twr: number;
+  wingCount: number;
+  balloonCount: number;
+  /** Dynamic bodies in the world, including debris. */
+  bodyCount: number;
+  /** Intact weld edges. */
+  weldCount: number;
+  /** Weld edges broken since launch. */
+  broken: number;
+  /** Parts separated from the root island. */
+  debrisCount: number;
 }
 
 export interface Vehicle {
@@ -85,7 +235,23 @@ export interface Vehicle {
   world: World;
   body: Body;
   wheelJoints: RevoluteJoint[];
+  balloonJoints: DistanceJoint[];
+  welds: WeldEdge[];
+  ropes: RopeLink[];
+  springs: SpringState[];
+  tnts: LocalPart[];
+  detachers: LocalPart[];
+  debris: Body[];
+  graph: VehicleGraph;
+  totalMass: number;
+  telemetry: AeroTelemetry;
   accumulator: number;
+  simTime: number;
+  broken: number;
+  blastQueue: Array<{ part: LocalPart; delay: number }>;
+  bodyOwners: Map<Body, LocalPart>;
+  contactImpulses: Map<LocalPart, number>;
+  contactTnt: Set<LocalPart>;
 }
 
 export function findSeat(parts: PlacedPart[]): PlacedPart | null {
@@ -109,6 +275,7 @@ export function findSeat(parts: PlacedPart[]): PlacedPart | null {
 export function isConnected(parts: PlacedPart[]): boolean {
   if (parts.length <= 1) return true;
   const map = new Map(parts.map((p) => [`${p.col},${p.row}`, p]));
+  if (map.size <= 1) return true;
   const seen = new Set<string>();
   const queue: PlacedPart[] = [parts[0]];
   seen.add(`${parts[0].col},${parts[0].row}`);
@@ -128,41 +295,66 @@ export function isConnected(parts: PlacedPart[]): boolean {
       }
     }
   }
-  return seen.size === parts.length;
+  return seen.size === map.size;
 }
 
-const partInertia = (kind: PartKind, mass: number) => {
-  if (kind === "frame") return (mass * (0.58 * 0.58 + 0.58 * 0.58)) / 12;
-  if (kind === "wheel") return 0.5 * mass * WHEEL_RADIUS * WHEEL_RADIUS;
-  return mass * 0.02;
+const partShape = (kind: PartKind): { hx: number; hy: number } | null => {
+  const def = PARTS[kind];
+  if (def.hx === undefined || def.hy === undefined) return null;
+  return { hx: def.hx, hy: def.hy };
 };
 
+const partMass = (kind: PartKind): number =>
+  kind === "balloon" ? BALLOON_MASS : PARTS[kind].mass;
+
+const breakImpulse = (part: LocalPart): number => PARTS[part.kind].weldBreak ?? 12;
+const blastBreak = (part: LocalPart): number => PARTS[part.kind].blastBreak ?? 8;
+
+const neighbourCells = (part: { col: number; row: number }) => [
+  [part.col, part.row - 1],
+  [part.col + 1, part.row],
+  [part.col, part.row + 1],
+  [part.col - 1, part.row],
+];
+
 export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: number): Vehicle {
+  const gridParts = parts.filter((part) => part.kind !== "rope");
+  const massParts = gridParts.filter((part) => part.kind !== "wheel" && part.kind !== "balloon");
+  const fallback = massParts.length ? massParts : gridParts;
   let mass = 0;
   let cx = 0;
   let cy = 0;
-  for (const part of parts) {
-    const partMass = PARTS[part.kind].mass;
-    mass += partMass;
-    cx += part.col * CELL * partMass;
-    cy += -part.row * CELL * partMass;
+  for (const part of fallback) {
+    const partMassValue = partMass(part.kind);
+    mass += partMassValue;
+    cx += part.col * CELL * partMassValue;
+    cy += -part.row * CELL * partMassValue;
   }
   mass = Math.max(0.2, mass);
   cx /= mass;
   cy /= mass;
 
-  const localParts: LocalPart[] = parts.map((part) => ({
+  const localParts: LocalPart[] = parts.map((part, nodeId) => ({
     kind: part.kind,
+    col: part.col,
+    row: part.row,
+    nodeId,
     ox: part.col * CELL - cx,
     oy: -part.row * CELL - cy,
-    quarter: ((part.rot ?? 0) % 4 + 4) % 4,
+    quarter: (((part.rot ?? 0) % 4) + 4) % 4,
     spin: 0,
     active: true,
+    attached: true,
+    destroyed: false,
   }));
 
   let minBottom = Infinity;
   for (const part of localParts) {
-    const half = part.kind === "frame" ? 0.29 : part.kind === "wheel" ? WHEEL_RADIUS : 0.23;
+    if (part.kind === "balloon" || part.kind === "rope") continue;
+    const half =
+      part.kind === "wheel"
+        ? WHEEL_RADIUS
+        : (partShape(part.kind)?.hy ?? 0.23);
     minBottom = Math.min(minBottom, part.oy - half);
   }
   if (!Number.isFinite(minBottom)) minBottom = 0;
@@ -178,51 +370,323 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     restitution: 0.02,
   });
 
-  const body = world.createDynamicBody(
-    Vec2(spawnX, terrain.height(spawnX) - minBottom + 0.14),
-    0,
-  );
-  body.setUserData({ role: "chassis" });
-  body.setLinearDamping(0.035);
-  body.setAngularDamping(0.22);
-  body.setBullet(true);
+  const spawnY = terrain.height(spawnX) - minBottom + 0.14;
+  const bodyOwners = new Map<Body, LocalPart>();
 
-  let inertia = 0;
-  let chassisMass = 0;
-  for (const part of localParts) {
-    const partMass = PARTS[part.kind].mass;
-    chassisMass += partMass;
-    inertia += partMass * (part.ox * part.ox + part.oy * part.oy) + partInertia(part.kind, partMass);
-    if (part.kind === "frame") {
-      body.createFixture(Box(0.29, 0.29, Vec2(part.ox, part.oy), (part.quarter * Math.PI) / 2), {
-        density: 0,
-        friction: 0.82,
+  const makeBody = (
+    part: LocalPart,
+    x: number,
+    y: number,
+    bodyMass: number,
+    shape: { hx: number; hy: number } | null,
+  ): Body => {
+    const body = world.createDynamicBody(Vec2(x, y), 0);
+    body.setUserData({ role: "part", kind: part.kind, partId: part.nodeId });
+    body.setLinearDamping(0.035);
+    body.setAngularDamping(0.22);
+    body.setBullet(true);
+    body.setSleepingAllowed(false);
+    if (shape) {
+      const area = 4 * shape.hx * shape.hy;
+      body.createFixture(Box(shape.hx, shape.hy, Vec2(0, 0), (-part.quarter * Math.PI) / 2), {
+        density: bodyMass / Math.max(0.0001, area),
+        friction: part.kind === "frame" ? 0.82 : 0.7,
         restitution: 0.01,
       });
+    } else {
+      body.setMassData({
+        mass: bodyMass,
+        center: Vec2(0, 0),
+        I: Math.max(0.0004, bodyMass * 0.02),
+      });
     }
+    return body;
+  };
+
+  for (const part of localParts) {
+    if (part.kind === "wheel" || part.kind === "balloon" || part.kind === "rope") continue;
+    const x = spawnX + part.ox;
+    const y = spawnY + part.oy;
+    if (part.kind === "spring") {
+      const base = makeBody(part, x, y, SPRING_BODY_MASS, partShape("spring"));
+      const cup = makeBody(part, x, y, SPRING_CUP_MASS, { hx: 0.19, hy: 0.06 });
+      base.setUserData({ role: "part", kind: "spring", partId: part.nodeId });
+      cup.setUserData({ role: "spring-cup", kind: "spring", partId: part.nodeId });
+      const axis = qDir(part.quarter);
+      const joint = world.createJoint(
+        new PrismaticJoint(
+          {
+            collideConnected: false,
+            enableLimit: true,
+            lowerTranslation: -SPRING_TRAVEL,
+            upperTranslation: 0,
+          },
+          base,
+          cup,
+          base.getPosition(),
+          axis,
+        ),
+      )!;
+      part.body = base;
+      part.cupBody = cup;
+      part.spring = {
+        part,
+        joint,
+        base,
+        cup,
+        axis,
+        compression: 0,
+        released: false,
+        cooldown: 0,
+      };
+      bodyOwners.set(base, part);
+      bodyOwners.set(cup, part);
+      continue;
+    }
+    const body = makeBody(part, x, y, partMass(part.kind), partShape(part.kind));
+    part.body = body;
+    bodyOwners.set(body, part);
   }
-  body.setMassData({ mass: chassisMass, center: Vec2(0, 0), I: Math.max(0.15, inertia) });
+
+  // Wheel bodies get a revolute joint to the primary part of a neighbouring cell.
+  const cellParts = new Map<string, LocalPart[]>();
+  for (const part of localParts) {
+    if (part.kind === "rope") continue;
+    const key = `${part.col},${part.row}`;
+    const list = cellParts.get(key);
+    if (list) list.push(part);
+    else cellParts.set(key, [part]);
+  }
+
+  const primaryInCell = (col: number, row: number): LocalPart | undefined => {
+    const list = cellParts.get(`${col},${row}`);
+    if (!list || !list.length) return undefined;
+    return list.find((part) => part.kind === "frame") ?? list[0];
+  };
 
   const wheelJoints: RevoluteJoint[] = [];
   for (const part of localParts) {
     if (part.kind !== "wheel") continue;
-    const wheelMass = PARTS.wheel.mass;
-    const wheelBody = world.createDynamicBody(
-      Vec2(body.getPosition().x + part.ox, body.getPosition().y + part.oy),
-      0,
-    );
-    wheelBody.setUserData({ role: "wheel" });
+    const wheelBody = world.createDynamicBody(Vec2(spawnX + part.ox, spawnY + part.oy), 0);
+    wheelBody.setUserData({ role: "wheel", partId: part.nodeId });
     wheelBody.createFixture(Circle(WHEEL_RADIUS), {
-      density: wheelMass / (Math.PI * WHEEL_RADIUS * WHEEL_RADIUS),
+      density: PARTS.wheel.mass / (Math.PI * WHEEL_RADIUS * WHEEL_RADIUS),
       friction: 1.15,
       restitution: 0.03,
     });
     wheelBody.setAngularDamping(0.07);
-    const joint = world.createJoint(
-      new RevoluteJoint({ collideConnected: false }, body, wheelBody, wheelBody.getPosition()),
-    );
-    if (joint) wheelJoints.push(joint);
+    wheelBody.setSleepingAllowed(false);
     part.wheelBody = wheelBody;
+    bodyOwners.set(wheelBody, part);
+
+    let mount: LocalPart | undefined;
+    for (const [col, row] of neighbourCells(part)) {
+      const candidate = primaryInCell(col, row);
+      if (candidate?.body) {
+        mount = candidate;
+        if (candidate.kind === "frame") break;
+      }
+    }
+    if (mount?.body) {
+      const joint = world.createJoint(
+        new RevoluteJoint(
+          { collideConnected: false },
+          mount.body,
+          wheelBody,
+          wheelBody.getPosition(),
+        ),
+      );
+      if (joint) wheelJoints.push(joint);
+    }
+  }
+
+  // Balloons hang from the nearest structural cell.
+  const balloonJoints: DistanceJoint[] = [];
+  for (const part of localParts) {
+    if (part.kind !== "balloon") continue;
+    let mount: LocalPart | undefined;
+    for (const [col, row] of neighbourCells(part)) {
+      const candidate = primaryInCell(col, row);
+      if (candidate?.body) {
+        mount = candidate;
+        if (candidate.kind === "frame") break;
+      }
+    }
+    if (!mount?.body) {
+      // A balloon may sit anywhere above the build; tie it to the nearest cell.
+      const candidates = localParts.filter(
+        (candidate) =>
+          candidate !== part &&
+          candidate.body &&
+          candidate.kind !== "balloon" &&
+          candidate.kind !== "rope",
+      );
+      mount = candidates.sort(
+        (a, b) =>
+          Math.abs(a.col - part.col) +
+          Math.abs(a.row - part.row) -
+          (Math.abs(b.col - part.col) + Math.abs(b.row - part.row)),
+      )[0];
+    }
+    const anchor = Vec2(spawnX + part.ox, spawnY + part.oy);
+    const centre = Vec2(anchor.x, anchor.y + BALLOON_ROPE_LENGTH);
+    const balloonBody = world.createDynamicBody(centre, 0);
+    balloonBody.setUserData({ role: "balloon", partId: part.nodeId });
+    balloonBody.createFixture(Circle(BALLOON_RADIUS * 0.96), {
+      density: 0,
+      friction: 0.2,
+      restitution: 0.05,
+      isSensor: true,
+    });
+    balloonBody.setMassData({
+      mass: BALLOON_MASS,
+      center: Vec2(0, 0),
+      I: 0.4 * BALLOON_MASS * BALLOON_RADIUS * BALLOON_RADIUS,
+    });
+    balloonBody.setLinearDamping(0.02);
+    balloonBody.setAngularDamping(1.4);
+    balloonBody.setSleepingAllowed(false);
+    part.balloonBody = balloonBody;
+    bodyOwners.set(balloonBody, part);
+    if (!mount?.body) continue;
+    const joint = world.createJoint(
+      new DistanceJoint(
+        { length: BALLOON_ROPE_LENGTH, frequencyHz: 0 },
+        mount.body,
+        balloonBody,
+        anchor,
+        centre,
+      ),
+    );
+    if (joint) balloonJoints.push(joint);
+  }
+
+  // Weld graph: one edge per adjacent cell pair, plus co-located parts.
+  const welds: WeldEdge[] = [];
+  const weldBodies = (
+    aPart: LocalPart,
+    bPart: LocalPart,
+    aBody: Body | undefined,
+    bBody: Body | undefined,
+    anchor: Vec2,
+  ) => {
+    if (!aBody || !bBody || aBody === bBody) return;
+    const joint = world.createJoint(
+      new WeldJoint(
+        { frequencyHz: 0, dampingRatio: 0, collideConnected: false },
+        aBody,
+        bBody,
+        anchor,
+      ),
+    );
+    if (!joint) return;
+    welds.push({
+      id: welds.length,
+      joint,
+      a: aPart,
+      b: bPart,
+      aBody,
+      bBody,
+      breakImpulse: Math.min(breakImpulse(aPart), breakImpulse(bPart)),
+      broken: false,
+    });
+  };
+
+  const connectionBody = (part: LocalPart, otherCell: { col: number; row: number }): Body | undefined => {
+    if (part.kind === "spring" && part.spring) {
+      const [dx, dy] = CUP_DIRS[part.quarter];
+      if (otherCell.col === part.col + dx && otherCell.row === part.row + dy) return part.cupBody;
+    }
+    return part.body;
+  };
+
+  const linked = new Set<string>();
+  for (const aPart of localParts) {
+    if (aPart.kind === "wheel" || aPart.kind === "balloon" || aPart.kind === "rope") continue;
+    for (const [col, row] of [
+      [aPart.col + 1, aPart.row],
+      [aPart.col, aPart.row + 1],
+    ]) {
+      const bPart = primaryInCell(col, row);
+      if (!bPart || bPart === aPart) continue;
+      if (bPart.kind === "wheel" || bPart.kind === "balloon" || bPart.kind === "rope") continue;
+      const aBody = connectionBody(aPart, { col, row });
+      const bBody = connectionBody(bPart, { col: aPart.col, row: aPart.row });
+      weldBodies(
+        aPart,
+        bPart,
+        aBody,
+        bBody,
+        Vec2(
+          spawnX + ((aPart.col + col) / 2) * CELL - cx,
+          spawnY - ((aPart.row + row) / 2) * CELL - cy,
+        ),
+      );
+      linked.add(`${aPart.nodeId}:${bPart.nodeId}`);
+    }
+  }
+
+  // Two parts sharing one cell (an engine inside a frame) weld at the centre.
+  for (const list of cellParts.values()) {
+    if (list.length < 2) continue;
+    const primary = list.find((part) => part.kind === "frame") ?? list[0];
+    for (const part of list) {
+      if (part === primary) continue;
+      if (part.kind === "wheel" || part.kind === "balloon" || part.kind === "rope") continue;
+      weldBodies(
+        primary,
+        part,
+        primary.body,
+        part.body,
+        Vec2(spawnX + primary.ox, spawnY + primary.oy),
+      );
+      linked.add(`${primary.nodeId}:${part.nodeId}`);
+    }
+  }
+
+  const ropes: RopeLink[] = [];
+  for (const part of localParts) {
+    if (part.kind !== "rope") continue;
+    const source = parts[part.nodeId];
+    const aPart = primaryInCell(part.col, part.row);
+    const bPart =
+      source.linkCol === undefined || source.linkRow === undefined
+        ? undefined
+        : primaryInCell(source.linkCol, source.linkRow);
+    if (!aPart?.body || !bPart?.body || aPart === bPart) continue;
+    const aBody = connectionBody(aPart, { col: part.col, row: part.row }) ?? aPart.body;
+    const bBody = connectionBody(bPart, { col: part.col, row: part.row }) ?? bPart.body;
+    if (aBody === bBody) continue;
+    const aWorld = Vec2(spawnX + (part.col + 0.5) * CELL - cx, spawnY - part.row * CELL - cy);
+    const bWorld = Vec2(
+      spawnX + ((source.linkCol ?? part.col) + 0.5) * CELL - cx,
+      spawnY - (source.linkRow ?? part.row) * CELL - cy,
+    );
+    const localA = aBody.getLocalPoint(aWorld);
+    const localB = bBody.getLocalPoint(bWorld);
+    const maxLength = Vec2.distance(aWorld, bWorld) + ROPE_SLACK;
+    const joint = world.createJoint(
+      new RopeJoint({
+        bodyA: aBody,
+        bodyB: bBody,
+        localAnchorA: localA,
+        localAnchorB: localB,
+        maxLength,
+        collideConnected: false,
+      }),
+    );
+    if (!joint) continue;
+    ropes.push({
+      part,
+      joint,
+      aBody,
+      bBody,
+      localA,
+      localB,
+      maxLength,
+      cut: false,
+      cutQueued: false,
+    });
   }
 
   const seatCell = findSeat(parts);
@@ -234,16 +698,50 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     };
   }
 
+  const frames = localParts.filter((part) => part.kind === "frame" && part.body);
+  const root = (frames.length ? frames : localParts.filter((part) => part.body)).sort(
+    (a, b) => (b.body?.getMass() ?? 0) - (a.body?.getMass() ?? 0),
+  )[0]?.body;
+  if (!root) throw new Error("vehicle has no body");
+
+  const wheels = localParts.filter((p) => p.kind === "wheel");
+  const balloons = localParts.filter((p) => p.kind === "balloon");
+  const springs = localParts
+    .filter((part) => part.spring)
+    .map((part) => part.spring!) as SpringState[];
+
+  let totalMass = 0;
+  for (const part of localParts) totalMass += partMass(part.kind);
+  totalMass = Math.max(0.2, totalMass);
+
+  const telemetry: AeroTelemetry = {
+    airspeed: 0,
+    aoa: 0,
+    lift: 0,
+    drag: 0,
+    buoyancy: 0,
+    netBuoyancy: 0,
+    mass: totalMass,
+    thrust: 0,
+    twr: 0,
+    wingCount: localParts.filter((part) => part.kind === "wing").length,
+    balloonCount: balloons.length,
+    bodyCount: 0,
+    weldCount: welds.length,
+    broken: 0,
+    debrisCount: 0,
+  };
+
   const vehicle: Vehicle = {
-    x: body.getPosition().x,
-    y: body.getPosition().y,
-    angle: 0,
+    x: root.getPosition().x,
+    y: root.getPosition().y,
+    angle: root.getAngle(),
     vx: 0,
     vy: 0,
-    mass: chassisMass,
+    mass: totalMass,
     parts: localParts,
-    wheels: localParts.filter((p) => p.kind === "wheel"),
-    balloons: localParts.filter((p) => p.kind === "balloon"),
+    wheels,
+    balloons,
     rockets: localParts.filter((p) => p.kind === "rocket"),
     umbrellas: localParts.filter((p) => p.kind === "umbrella"),
     engines: localParts.filter((p) => isEngineKind(p.kind)),
@@ -253,10 +751,40 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     grounded: false,
     wheelContacts: 0,
     world,
-    body,
+    body: root,
     wheelJoints,
+    balloonJoints,
+    welds,
+    ropes,
+    springs,
+    tnts: localParts.filter((p) => p.kind === "tnt"),
+    detachers: localParts.filter((p) => p.kind === "detacher"),
+    debris: [],
+    graph: { nodes: localParts, welds, root, envelopeBodies: balloons.map((p) => p.balloonBody!) },
+    totalMass,
+    telemetry,
     accumulator: 0,
+    simTime: 0,
+    broken: 0,
+    blastQueue: [],
+    bodyOwners,
+    contactImpulses: new Map(),
+    contactTnt: new Set(),
   };
+  world.on("post-solve", (contact, impulse) => {
+    let total = 0;
+    for (const value of impulse.normalImpulses) total += Math.abs(value);
+    if (total <= 0) return;
+    for (const body of [contact.getFixtureA().getBody(), contact.getFixtureB().getBody()]) {
+      const owner = bodyOwners.get(body);
+      if (!owner || owner.destroyed) continue;
+      vehicle.contactImpulses.set(owner, (vehicle.contactImpulses.get(owner) ?? 0) + total);
+      if (owner.kind === "tnt") vehicle.contactTnt.add(owner);
+    }
+  });
+  refreshTopology(vehicle);
+  vehicle.mass = vehicle.totalMass;
+  vehicle.telemetry.mass = vehicle.totalMass;
   return vehicle;
 }
 
@@ -273,7 +801,360 @@ export function seatWorld(vehicle: Vehicle): { x: number; y: number } {
   return vehiclePoint(vehicle, vehicle.seat.x, vehicle.seat.y);
 }
 
-const activeEngines = (vehicle: Vehicle) => vehicle.engines.filter((engine) => engine.active);
+/** Queue every live TNT on the vehicle. */
+export function triggerTnt(vehicle: Vehicle): number {
+  let count = 0;
+  for (const part of vehicle.tnts) {
+    if (part.destroyed) continue;
+    if (vehicle.blastQueue.some((entry) => entry.part === part)) continue;
+    vehicle.blastQueue.push({ part, delay: 0 });
+    count++;
+  }
+  return count;
+}
+
+/** Cut every rope immediately (after the current step). */
+export function cutRopes(vehicle: Vehicle): number {
+  let count = 0;
+  for (const rope of vehicle.ropes) {
+    if (rope.cut || rope.cutQueued) continue;
+    rope.cutQueued = true;
+    count++;
+  }
+  return count;
+}
+
+/** Fire every spring latch. Returns the number released. */
+export function releaseSprings(vehicle: Vehicle): number {
+  let count = 0;
+  for (const spring of vehicle.springs) {
+    if (spring.released || spring.cooldown > 0) continue;
+    const compression = Math.min(SPRING_TRAVEL, Math.max(0, -spring.joint.getJointTranslation()));
+    spring.compression = compression;
+    const massA = componentMass(spring.base, spring.joint);
+    const massB = componentMass(spring.cup, spring.joint);
+    const impulse = springReleaseImpulse(compression, massA, massB);
+    const axis = spring.axis;
+    if (impulse > 0) {
+      spring.cup.applyLinearImpulse(
+        Vec2(axis.x * impulse, axis.y * impulse),
+        spring.cup.getWorldCenter(),
+        true,
+      );
+      spring.base.applyLinearImpulse(
+        Vec2(-axis.x * impulse, -axis.y * impulse),
+        spring.base.getWorldCenter(),
+        true,
+      );
+    }
+    spring.released = true;
+    spring.cooldown = SPRING_RELEASE_COOLDOWN;
+    spring.joint.setLimits(-SPRING_TRAVEL, SPRING_TRAVEL);
+    count++;
+  }
+  return count;
+}
+
+/** Detach every detacher from its neighbours. */
+export function engageDetachers(vehicle: Vehicle): number {
+  let count = 0;
+  for (const part of vehicle.detachers) {
+    if (part.destroyed || !part.attached) continue;
+    let broke = 0;
+    for (const edge of [...vehicle.welds]) {
+      if (edge.broken) continue;
+      if (edge.a !== part && edge.b !== part) continue;
+      breakWeld(vehicle, edge);
+      broke++;
+    }
+    if (!broke) continue;
+    const body = part.body;
+    if (body) {
+      const half = DETACHER_IMPULSE;
+      body.applyLinearImpulse(Vec2(half, 0), body.getWorldCenter(), true);
+    }
+    count++;
+  }
+  refreshTopology(vehicle);
+  return count;
+}
+
+function componentMass(start: Body, skip: Joint): number {
+  const seen = new Set<Body>([start]);
+  const queue: Body[] = [start];
+  let mass = 0;
+  while (queue.length) {
+    const body = queue.pop()!;
+    mass += body.getMass();
+    for (let edge = body.getJointList(); edge; edge = edge.next) {
+      if (!edge.joint || edge.joint === skip || !edge.other) continue;
+      if (seen.has(edge.other)) continue;
+      seen.add(edge.other);
+      queue.push(edge.other);
+    }
+  }
+  return mass;
+}
+
+function breakWeld(vehicle: Vehicle, edge: WeldEdge): void {
+  if (edge.broken) return;
+  edge.broken = true;
+  vehicle.broken++;
+  const index = vehicle.welds.indexOf(edge);
+  if (index >= 0) vehicle.welds.splice(index, 1);
+  vehicle.world.destroyJoint(edge.joint);
+}
+
+function breakWeldsOf(vehicle: Vehicle, part: LocalPart): void {
+  for (const edge of [...vehicle.welds]) {
+    if (edge.broken) continue;
+    if (edge.a !== part && edge.b !== part) continue;
+    breakWeld(vehicle, edge);
+  }
+}
+
+function nearestPointOnBody(body: Body, point: Vec2): Vec2 {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let fixture = body.getFixtureList(); fixture; fixture = fixture.getNext()) {
+    const aabb = fixture.getAABB(0);
+    minX = Math.min(minX, aabb.lowerBound.x);
+    minY = Math.min(minY, aabb.lowerBound.y);
+    maxX = Math.max(maxX, aabb.upperBound.x);
+    maxY = Math.max(maxY, aabb.upperBound.y);
+  }
+  if (!Number.isFinite(minX)) {
+    const centre = body.getWorldCenter();
+    return Vec2(centre.x, centre.y);
+  }
+  return Vec2(
+    Math.min(maxX, Math.max(minX, point.x)),
+    Math.min(maxY, Math.max(minY, point.y)),
+  );
+}
+
+function detonate(vehicle: Vehicle, part: LocalPart): void {
+  const body = part.body;
+  if (!body || part.destroyed) return;
+  const centre = body.getPosition().clone();
+  part.destroyed = true;
+  part.attached = false;
+  for (const edge of [...vehicle.welds]) {
+    if (edge.broken) continue;
+    if (edge.a !== part && edge.b !== part) continue;
+    breakWeld(vehicle, edge);
+  }
+  vehicle.world.destroyBody(body);
+  bodyOwnersDelete(vehicle, part);
+
+  for (let other = vehicle.world.getBodyList(); other; other = other.getNext()) {
+    if (other === body || !other.isDynamic()) continue;
+    const position = other.getPosition();
+    const distance = Math.hypot(position.x - centre.x, position.y - centre.y);
+    const impulse = blastImpulse(distance);
+    if (impulse <= 0) continue;
+    const bodyMass = Math.max(0.001, other.getMass());
+    const applied = Math.min(impulse, TNT_MAX_DELTA_V * bodyMass);
+    let dx = position.x - centre.x;
+    let dy = position.y - centre.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 1e-5) {
+      dx = 0;
+      dy = 1;
+    } else {
+      dx /= length;
+      dy /= length;
+    }
+    const point = nearestPointOnBody(other, centre);
+    other.applyLinearImpulse(Vec2(dx * applied, dy * applied), point, true);
+  }
+
+  for (const other of [...vehicle.tnts]) {
+    if (other === part || other.destroyed || !other.body) continue;
+    const position = other.body.getPosition();
+    const distance = Math.hypot(position.x - centre.x, position.y - centre.y);
+    if (distance <= TNT_RADIUS) {
+      vehicle.blastQueue.push({ part: other, delay: TNT_CHAIN_DELAY });
+    }
+  }
+
+  for (const candidate of vehicle.parts) {
+    if (candidate === part || candidate.destroyed || !candidate.body) continue;
+    const position = candidate.body.getPosition();
+    const distance = Math.hypot(position.x - centre.x, position.y - centre.y);
+    if (blastImpulse(distance) > blastBreak(candidate)) {
+      breakWeldsOf(vehicle, candidate);
+      candidate.attached = false;
+    }
+  }
+  refreshTopology(vehicle);
+}
+
+function bodyOwnersDelete(vehicle: Vehicle, part: LocalPart): void {
+  for (const [body, owner] of vehicle.bodyOwners) {
+    if (owner === part) vehicle.bodyOwners.delete(body);
+  }
+}
+
+function processBlasts(vehicle: Vehicle): void {
+  if (!vehicle.blastQueue.length) return;
+  for (const entry of vehicle.blastQueue) {
+    if (entry.delay > 0) entry.delay = Math.max(0, entry.delay - FIXED_DT);
+  }
+  const ready = vehicle.blastQueue.filter((entry) => entry.delay <= 0);
+  if (!ready.length) return;
+  vehicle.blastQueue = vehicle.blastQueue.filter((entry) => entry.delay > 0);
+  for (const entry of ready) detonate(vehicle, entry.part);
+}
+
+function detachRopes(vehicle: Vehicle): void {
+  for (const rope of [...vehicle.ropes]) {
+    const force = rope.joint.getReactionForce(1 / FIXED_DT);
+    if (Math.hypot(force.x, force.y) > ROPE_BREAK_TENSION) rope.cutQueued = true;
+  }
+  for (const rope of [...vehicle.ropes]) {
+    if (!rope.cutQueued) continue;
+    rope.cut = true;
+    vehicle.world.destroyJoint(rope.joint);
+    vehicle.ropes.splice(vehicle.ropes.indexOf(rope), 1);
+    const part = rope.part;
+    part.active = false;
+  }
+}
+
+function processContacts(vehicle: Vehicle): void {
+  const records = vehicle.contactImpulses;
+  const toDetonate = vehicle.contactTnt;
+  for (const part of toDetonate) {
+    if (part.destroyed) continue;
+    if ((records.get(part) ?? 0) <= TNT_TRIGGER_IMPULSE) continue;
+    if (vehicle.blastQueue.some((entry) => entry.part === part)) continue;
+    vehicle.blastQueue.push({ part, delay: 0 });
+  }
+  for (const [part, impulse] of records) {
+    if (part.destroyed) continue;
+    if (impulse > breakImpulse(part) && part.kind !== "wheel" && part.kind !== "balloon") {
+      breakWeldsOf(vehicle, part);
+    }
+  }
+  vehicle.contactImpulses.clear();
+  vehicle.contactTnt.clear();
+}
+
+function refreshTopology(vehicle: Vehicle): void {
+  const world = vehicle.world;
+  const owners = vehicle.bodyOwners;
+  if (!vehicle.body.isDynamic()) {
+    const replacement = vehicle.parts
+      .filter((part) => part.body && !part.destroyed && part.kind === "frame")
+      .sort((a, b) => (b.body?.getMass() ?? 0) - (a.body?.getMass() ?? 0))[0];
+    if (replacement?.body) {
+      vehicle.body = replacement.body;
+      vehicle.graph.root = replacement.body;
+    }
+  }
+
+  const reached = new Set<Body>();
+  const queue: Body[] = [vehicle.body];
+  reached.add(vehicle.body);
+  while (queue.length) {
+    const body = queue.pop()!;
+    for (let edge = body.getJointList(); edge; edge = edge.next) {
+      const other = edge.other;
+      if (!other || reached.has(other) || !edge.joint) continue;
+      reached.add(other);
+      queue.push(other);
+    }
+  }
+
+  let attachedMass = 0;
+  const debris: Body[] = [];
+  for (const part of vehicle.parts) {
+    if (part.destroyed) continue;
+    const body = part.body;
+    if (part.kind === "rope") {
+      part.attached = vehicle.ropes.some(
+        (rope) => rope.part === part && (reached.has(rope.aBody) || reached.has(rope.bBody)),
+      );
+      if (part.attached) attachedMass += ROPE_MASS;
+      continue;
+    }
+    if (part.kind === "wheel") {
+      const wheelBody = part.wheelBody;
+      part.attached = Boolean(wheelBody && reached.has(wheelBody));
+      if (part.attached) attachedMass += partMass(part.kind);
+      else if (wheelBody) debris.push(wheelBody);
+      continue;
+    }
+    if (part.kind === "balloon") {
+      const balloonBody = part.balloonBody;
+      part.attached = Boolean(balloonBody && reached.has(balloonBody));
+      if (part.attached) attachedMass += BALLOON_MASS;
+      continue;
+    }
+    if (!body) continue;
+    const isReached = reached.has(body);
+    part.attached = isReached;
+    if (isReached) attachedMass += partMass(part.kind);
+    else {
+      debris.push(body);
+      if (part.detachedAt === undefined) part.detachedAt = vehicle.simTime;
+    }
+  }
+
+  vehicle.totalMass = Math.max(0.2, attachedMass);
+  vehicle.mass = vehicle.totalMass;
+
+  // Cap and age out detached fragments.
+  vehicle.debris = debris;
+  if (debris.length > MAX_DEBRIS) {
+    const sorted = [...debris].sort((a, b) => {
+      const partA = owners.get(a);
+      const partB = owners.get(b);
+      return (partA?.detachedAt ?? 0) - (partB?.detachedAt ?? 0);
+    });
+    for (const body of sorted.slice(0, debris.length - MAX_DEBRIS)) {
+      const owner = owners.get(body);
+      if (owner) {
+        owner.destroyed = true;
+        owners.delete(body);
+      }
+      vehicle.world.destroyBody(body);
+    }
+  }
+  for (const body of [...vehicle.debris]) {
+    const owner = owners.get(body);
+    if (!owner) continue;
+    if (vehicle.simTime - (owner.detachedAt ?? 0) > DEBRIS_LIFETIME) {
+      owner.destroyed = true;
+      owners.delete(body);
+      vehicle.world.destroyBody(body);
+      vehicle.debris.splice(vehicle.debris.indexOf(body), 1);
+    }
+  }
+
+  const position = vehicle.body.getPosition();
+  const velocity = vehicle.body.getLinearVelocity();
+  vehicle.x = position.x;
+  vehicle.y = position.y;
+  vehicle.angle = vehicle.body.getAngle();
+  vehicle.vx = velocity.x;
+  vehicle.vy = velocity.y;
+
+  let bodyCount = 0;
+  for (let body = world.getBodyList(); body; body = body.getNext()) {
+    if (body.isDynamic()) bodyCount++;
+  }
+  vehicle.telemetry.bodyCount = bodyCount;
+  vehicle.telemetry.weldCount = vehicle.welds.length;
+  vehicle.telemetry.broken = vehicle.broken;
+  vehicle.telemetry.debrisCount = vehicle.debris.length;
+  vehicle.telemetry.mass = vehicle.totalMass;
+}
+
+const activeEngines = (vehicle: Vehicle) => vehicle.engines.filter((engine) => engine.active && !engine.destroyed);
 
 const engineDriveSign = (vehicle: Vehicle) => {
   let sign = 0;
@@ -283,102 +1164,213 @@ const engineDriveSign = (vehicle: Vehicle) => {
   return sign;
 };
 
-function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean, dt: number) {
-  const body = vehicle.body;
-  const velocity = body.getLinearVelocity();
-  const speed = Math.hypot(velocity.x, velocity.y);
-  const safeSpeed = Math.max(speed, 0.0001);
+function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
+  const telemetry = vehicle.telemetry;
+  telemetry.lift = 0;
+  telemetry.drag = 0;
+  telemetry.buoyancy = 0;
+  telemetry.thrust = 0;
+  telemetry.airspeed = Math.hypot(vehicle.vx, vehicle.vy);
 
-  const balloons = vehicle.balloons.filter((part) => part.active).length;
-  if (balloons) {
-    body.applyForceToCenter(Vec2(0, BALLOON_LIFT * balloons), true);
+  const activeBalloons = vehicle.balloons.filter(
+    (part) => part.active && !part.destroyed && part.balloonBody && part.attached,
+  );
+  for (const balloon of activeBalloons) {
+    const balloonBody = balloon.balloonBody;
+    if (!balloonBody) continue;
+    balloonBody.applyForceToCenter(Vec2(0, balloonBuoyancy()), true);
+    telemetry.buoyancy += balloonBuoyancy();
+    const air = balloonBody.getLinearVelocity();
+    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA);
+    balloonBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
+    telemetry.drag += Math.hypot(drag.x, drag.y);
+  }
+  for (const balloon of vehicle.balloons) {
+    if (balloon.active || !balloon.balloonBody) continue;
+    const air = balloon.balloonBody.getLinearVelocity();
+    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA);
+    balloon.balloonBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
+    telemetry.drag += Math.hypot(drag.x, drag.y);
   }
 
-  const umbrellas = vehicle.umbrellas.filter((part) => part.active).length;
-  if (umbrellas && speed > 0.05) {
-    const drag = 0.8 * speed * umbrellas;
-    body.applyForceToCenter(Vec2(-velocity.x * drag, -velocity.y * drag), true);
-    if (!vehicle.grounded) {
-      body.setAngularVelocity(body.getAngularVelocity() * Math.max(0, 1 - 2.2 * dt));
-    }
+  const hull = vehicle.parts.filter(
+    (part) =>
+      part.attached &&
+      !part.destroyed &&
+      part.body &&
+      part.kind !== "wheel" &&
+      part.kind !== "balloon" &&
+      part.kind !== "rope",
+  );
+  const dragCda = CHASSIS_DRAG_CDA / Math.max(1, hull.length);
+  for (const part of hull) {
+    const body = part.body;
+    if (!body) continue;
+    const air = body.getLinearVelocity();
+    const drag = quadraticDrag(air.x, air.y, dragCda);
+    body.applyForceToCenter(Vec2(drag.x, drag.y), true);
+    telemetry.drag += Math.hypot(drag.x, drag.y);
+  }
+
+  for (const wheel of vehicle.wheels) {
+    if (!wheel.attached || !wheel.wheelBody) continue;
+    const air = wheel.wheelBody.getLinearVelocity();
+    const drag = quadraticDrag(air.x, air.y, WHEEL_DRAG_CDA);
+    wheel.wheelBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
+    telemetry.drag += Math.hypot(drag.x, drag.y);
+  }
+
+  for (const umbrella of vehicle.umbrellas) {
+    if (!umbrella.active || !umbrella.attached || !umbrella.body) continue;
+    const body = umbrella.body;
+    const point = body.getWorldPoint(Vec2(0, 0));
+    const air = body.getLinearVelocityFromWorldPoint(point);
+    const drag = quadraticDrag(air.x, air.y, UMBRELLA_DRAG_CDA);
+    body.applyForce(Vec2(drag.x, drag.y), point, true);
+    telemetry.drag += Math.hypot(drag.x, drag.y);
   }
 
   if (rocketOn) {
     for (const rocket of vehicle.rockets) {
-      if (!rocket.active) continue;
+      if (!rocket.active || !rocket.attached || !rocket.body) continue;
+      const body = rocket.body;
       const angle = body.getAngle() + (rocket.quarter * Math.PI) / 2;
-      const point = body.getWorldPoint(Vec2(rocket.ox, rocket.oy));
-      body.applyForce(Vec2(Math.cos(angle) * ROCKET_THRUST, Math.sin(angle) * ROCKET_THRUST), point, true);
+      const point = body.getWorldPoint(Vec2(0, 0));
+      body.applyForce(
+        Vec2(Math.cos(angle) * ROCKET_THRUST, Math.sin(angle) * ROCKET_THRUST),
+        point,
+        true,
+      );
+      telemetry.thrust += ROCKET_THRUST;
     }
   }
 
-  const engines = activeEngines(vehicle);
+  const engines = activeEngines(vehicle).filter((engine) => engine.attached && engine.body);
   const drive = engineDriveSign(vehicle);
   const maxTorque = engines.reduce((sum, engine) => sum + (PARTS[engine.kind].torque ?? 0), 0);
+  const driven = vehicle.wheels.filter((wheel) => wheel.attached && wheel.wheelBody);
+  const torquePerWheel = driven.length ? maxTorque / driven.length : 0;
   const motorSpeed = -ENGINE_WHEEL_SPEED * throttle * Math.sign(drive);
   for (const joint of vehicle.wheelJoints) {
-    joint.enableMotor(drive !== 0 && throttle !== 0 && maxTorque > 0);
+    joint.enableMotor(drive !== 0 && throttle !== 0 && torquePerWheel > 0);
     joint.setMotorSpeed(motorSpeed);
-    joint.setMaxMotorTorque(maxTorque);
+    joint.setMaxMotorTorque(torquePerWheel);
   }
 
   for (const engine of engines) {
-    if (engine.quarter !== 1 && engine.quarter !== 3) continue;
-    const thrust = PARTS[engine.kind].vertical ?? VERTICAL_THRUST;
-    const force = thrust * throttle * (engine.quarter === 1 ? 1 : -1);
-    const point = body.getWorldPoint(Vec2(engine.ox, engine.oy));
-    body.applyForce(Vec2(0, force), point, true);
+    const body = engine.body;
+    if (!body) continue;
+    const point = body.getWorldPoint(Vec2(0, 0));
+    if (engine.quarter === 1 || engine.quarter === 3) {
+      const thrust = PARTS[engine.kind].vertical ?? VERTICAL_THRUST;
+      const force = thrust * throttle * (engine.quarter === 1 ? 1 : -1);
+      body.applyForce(Vec2(0, force), point, true);
+      telemetry.thrust += Math.abs(force);
+      continue;
+    }
+    const propThrust = PARTS[engine.kind].propThrust ?? 0;
+    const force = propThrust * throttle * (engine.quarter === 0 ? 1 : -1);
+    if (force === 0) continue;
+    const angle = body.getAngle() + (engine.quarter === 0 ? 0 : Math.PI);
+    body.applyForce(Vec2(Math.cos(angle) * force, Math.sin(angle) * force), point, true);
+    telemetry.thrust += Math.abs(force);
   }
 
+  let aoaSum = 0;
+  let aoaCount = 0;
   for (const wing of vehicle.wings) {
-    if (!wing.active) continue;
-    const angle = body.getAngle() + (wing.quarter * Math.PI) / 2;
-    const chordX = Math.cos(angle);
-    const chordY = Math.sin(angle);
-    const chordSpeed = velocity.x * chordX + velocity.y * chordY;
-    const lift = (PARTS.wing.lift ?? 0) * chordSpeed * Math.abs(chordSpeed);
-    const drag = (PARTS.wing.drag ?? 0) * speed * speed;
-    body.applyForceToCenter(
-      Vec2(-(velocity.x / safeSpeed) * drag, lift - (velocity.y / safeSpeed) * drag),
-      true,
+    if (!wing.active || !wing.attached || !wing.body) continue;
+    const body = wing.body;
+    const point = body.getWorldPoint(Vec2(0, 0));
+    const air = body.getLinearVelocityFromWorldPoint(point);
+    const surface = airfoilForces(
+      air.x,
+      air.y,
+      body.getAngle() + (wing.quarter * Math.PI) / 2 + WING_INCIDENCE,
+      WING,
     );
+    body.applyForce(Vec2(surface.forceX, surface.forceY), point, true);
+    telemetry.lift += surface.lift;
+    telemetry.drag += surface.drag;
+    aoaSum += surface.aoa;
+    aoaCount++;
   }
 
   for (const tail of vehicle.tails) {
-    if (!tail.active) continue;
-    const stability = PARTS.tail.stability ?? 0;
-    const drag = (PARTS.tail.drag ?? 0) * speed * speed;
-    if (!vehicle.grounded && speed > 1) {
-      const leveling = -body.getAngle() * 0.7 - body.getAngularVelocity() * 0.22;
-      body.applyTorque(leveling * stability * speed * speed, true);
+    if (!tail.active || !tail.attached || !tail.body) continue;
+    const body = tail.body;
+    const point = body.getWorldPoint(Vec2(0, 0));
+    const air = body.getLinearVelocityFromWorldPoint(point);
+    const surface = airfoilForces(
+      air.x,
+      air.y,
+      body.getAngle() + (tail.quarter * Math.PI) / 2,
+      TAIL,
+    );
+    body.applyForce(Vec2(surface.forceX, surface.forceY), point, true);
+    telemetry.lift += surface.lift;
+    telemetry.drag += surface.drag;
+  }
+
+  telemetry.aoa = aoaCount ? aoaSum / aoaCount : 0;
+  telemetry.wingCount = aoaCount;
+  telemetry.balloonCount = activeBalloons.length;
+  telemetry.netBuoyancy = telemetry.buoyancy - activeBalloons.length * BALLOON_MASS * GRAVITY;
+  telemetry.mass = vehicle.totalMass;
+  telemetry.twr = vehicle.totalMass > 0 ? telemetry.thrust / (vehicle.totalMass * GRAVITY) : 0;
+}
+
+function applySpringForces(vehicle: Vehicle): void {
+  for (const spring of vehicle.springs) {
+    spring.cooldown = Math.max(0, spring.cooldown - FIXED_DT);
+    if (spring.released) {
+      if (spring.cooldown <= 0 && spring.joint.getJointTranslation() <= 0.005) {
+        spring.released = false;
+      }
+      continue;
     }
-    if (speed > 0.05) {
-      body.applyForceToCenter(
-        Vec2(-(velocity.x / safeSpeed) * drag, -(velocity.y / safeSpeed) * drag),
-        true,
-      );
-    }
+    const translation = spring.joint.getJointTranslation();
+    const compression = Math.min(SPRING_TRAVEL, Math.max(0, -translation));
+    spring.compression = compression;
+    if (compression <= 0) continue;
+    const rate = Math.max(0, -spring.joint.getJointSpeed());
+    const force =
+      SPRING_K1 * Math.min(compression, SPRING_KNEE) +
+      SPRING_K2 * Math.max(0, compression - SPRING_KNEE) +
+      SPRING_DAMPING * rate;
+    const axis = spring.axis;
+    spring.cup.applyForce(
+      Vec2(axis.x * force, axis.y * force),
+      spring.cup.getWorldPoint(Vec2(0, 0)),
+      true,
+    );
+    spring.base.applyForce(
+      Vec2(-axis.x * force, -axis.y * force),
+      spring.base.getWorldPoint(Vec2(0, 0)),
+      true,
+    );
   }
 }
 
-function syncVehicle(vehicle: Vehicle) {
-  const body = vehicle.body;
-  const position = body.getPosition();
-  const velocity = body.getLinearVelocity();
-  vehicle.x = position.x;
-  vehicle.y = position.y;
-  vehicle.angle = body.getAngle();
-  vehicle.vx = velocity.x;
-  vehicle.vy = velocity.y;
+function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
+  for (const part of vehicle.parts) {
+    if (part.destroyed) continue;
+    if (part.kind === "wheel" && part.wheelBody) {
+      part.spin = part.wheelBody.getAngle() - vehicle.body.getAngle();
+    }
+  }
 
+  const velocity = vehicle.body.getLinearVelocity();
   const speed = Math.hypot(velocity.x, velocity.y);
-  if (speed > 46) {
-    body.setLinearVelocity(Vec2((velocity.x / speed) * 46, (velocity.y / speed) * 46));
+  if (speed > VELOCITY_LIMIT) {
+    vehicle.body.setLinearVelocity(
+      Vec2((velocity.x / speed) * VELOCITY_LIMIT, (velocity.y / speed) * VELOCITY_LIMIT),
+    );
   }
   if (!Number.isFinite(vehicle.x) || !Number.isFinite(vehicle.y)) {
-    body.setTransform(Vec2(0, 2), 0);
-    body.setLinearVelocity(Vec2(0, 0));
-    body.setAngularVelocity(0);
+    vehicle.body.setTransform(Vec2(0, 2), 0);
+    vehicle.body.setLinearVelocity(Vec2(0, 0));
+    vehicle.body.setAngularVelocity(0);
   }
 
   let wheelContacts = 0;
@@ -393,10 +1385,17 @@ function syncVehicle(vehicle: Vehicle) {
     }
   }
   vehicle.wheelContacts = wheelContacts;
-  vehicle.grounded = wheelContacts > 0;
-
-  for (const part of vehicle.wheels) {
-    if (part.wheelBody) part.spin = part.wheelBody.getAngle() - vehicle.angle;
+  if (wheelContacts > 0) {
+    vehicle.grounded = true;
+  } else {
+    vehicle.grounded = vehicle.wheels.some((wheel) => {
+      const body = wheel.wheelBody;
+      if (!body || !wheel.attached) return false;
+      const position = body.getPosition();
+      return (
+        position.y - WHEEL_RADIUS <= terrain.height(position.x) + 0.04
+      );
+    });
   }
 }
 
@@ -410,11 +1409,27 @@ export function stepVehicle(
   vehicle.accumulator = Math.min(vehicle.accumulator + Math.max(0, dt), 0.2);
   let steps = 0;
   while (vehicle.accumulator >= FIXED_DT && steps < 5) {
-    applyForces(vehicle, throttle, rocketOn, FIXED_DT);
+    vehicle.simTime += FIXED_DT;
+    applyForces(vehicle, throttle, rocketOn);
+    applySpringForces(vehicle);
     vehicle.world.step(FIXED_DT, 8, 3);
+    processContacts(vehicle);
+    processBlasts(vehicle);
+    detachRopes(vehicle);
+    refreshTopology(vehicle);
     vehicle.accumulator -= FIXED_DT;
     steps++;
   }
   if (steps === 5) vehicle.accumulator = 0;
-  syncVehicle(vehicle);
+  syncVehicle(vehicle, _terrain);
+  vehicle.telemetry.broken = vehicle.broken;
+  vehicle.telemetry.weldCount = vehicle.welds.length;
+  vehicle.telemetry.mass = vehicle.totalMass;
 }
+
+/** Read-only helper used by tests and debug UI. */
+export function springCompression(vehicle: Vehicle): number {
+  return vehicle.springs.reduce((sum, spring) => sum + spring.compression, 0);
+}
+
+export { SPRING_L0, springForce, springPotential, blastImpulse };
