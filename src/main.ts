@@ -1,0 +1,1596 @@
+import { GameAudio } from "./audio";
+import { AVAILABLE_PARTS, LEVELS, type Level, type PlacedPart } from "./levels";
+import {
+  CATEGORY_LABEL,
+  CATEGORY_ORDER,
+  isDeviceKind,
+  isEngineKind,
+  isTopMountedKind,
+  PARTS,
+  PART_CATEGORY,
+  PART_ICONS,
+  ROT_LABELS,
+  type PartCategory,
+  type PartKind,
+} from "./parts";
+import {
+  Terrain,
+  assembleVehicle,
+  isConnected,
+  seatWorld,
+  stepVehicle,
+  vehiclePoint,
+  type Vehicle,
+} from "./physics";
+import {
+  cellAt,
+  drawBuild,
+  drawMenuScene,
+  drawWorld,
+  getBuildLayout,
+  type Insets,
+  type Particle,
+  type WorldStar,
+} from "./render";
+
+type Mode = "menu" | "build" | "run";
+
+interface RunState {
+  time: number;
+  stars: WorldStar[];
+  particles: Particle[];
+  rocketLeft: number;
+  rocketOn: boolean;
+  rocketUsed: boolean;
+  status: "running" | "won" | "lost";
+  loseReason: string;
+  resultShown: boolean;
+  dustCooldown: number;
+  smokeCooldown: number;
+  hintShown: boolean;
+  lowSpeedTime: number;
+  flipTime: number;
+}
+
+const STORAGE_PROGRESS = "piggies-workshop/progress/v1";
+const STORAGE_SOUND = "piggies-workshop/sound/v1";
+
+const byId = <T extends Element = HTMLElement>(id: string): T => {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing element #${id}`);
+  return node as unknown as T;
+};
+
+const canvas = byId<HTMLCanvasElement>("stage");
+const context = canvas.getContext("2d", { alpha: false });
+if (!context) throw new Error("Canvas 2D is unavailable");
+const ctx = context;
+
+const topbar = document.querySelector<HTMLElement>(".topbar")!;
+const menuScreen = byId<HTMLElement>("menuScreen");
+const levelDeck = byId<HTMLElement>("levelDeck");
+const soundBtn = byId<HTMLButtonElement>("soundBtn");
+const soundLabel = byId<HTMLElement>("soundLabel");
+const soundWave = byId<SVGPathElement>("soundWave");
+const menuBtn = byId<HTMLButtonElement>("menuBtn");
+const hud = byId<HTMLElement>("hud");
+const hudNum = byId<HTMLElement>("hudNum");
+const hudName = byId<HTMLElement>("hudName");
+const hudGoal = byId<HTMLElement>("hudGoal");
+const hudStars = byId<HTMLElement>("hudStars");
+const hudTimer = byId<HTMLElement>("hudTimer");
+const progressEl = byId<HTMLElement>("progress");
+const progressFill = byId<HTMLElement>("progressFill");
+const progressPig = byId<HTMLElement>("progressPig");
+const buildDock = byId<HTMLElement>("buildDock");
+const inventory = byId<HTMLElement>("inventory");
+const buildTip = byId<HTMLElement>("buildTip");
+const partTabs = byId<HTMLElement>("partTabs");
+const rotateBtn = byId<HTMLButtonElement>("rotateBtn");
+const rotateLabel = byId<HTMLElement>("rotateLabel");
+const clearBtn = byId<HTMLButtonElement>("clearBtn");
+const blueprintBtn = byId<HTMLButtonElement>("blueprintBtn");
+const launchBtn = byId<HTMLButtonElement>("launchBtn");
+const runDock = byId<HTMLElement>("runDock");
+const rocketBtn = byId<HTMLButtonElement>("rocketBtn");
+const partsBtn = byId<HTMLButtonElement>("partsBtn");
+const partsPanel = byId<HTMLElement>("partsPanel");
+const partsList = byId<HTMLElement>("partsList");
+const closePartsBtn = byId<HTMLButtonElement>("closePartsBtn");
+const restartBtn = byId<HTMLButtonElement>("restartBtn");
+const workshopBtn = byId<HTMLButtonElement>("workshopBtn");
+const runHint = byId<HTMLElement>("runHint");
+const driveButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-drive]")];
+const toastEl = byId<HTMLElement>("toast");
+const liveStatus = byId<HTMLElement>("liveStatus");
+const resultDialog = byId<HTMLDialogElement>("resultDialog");
+const resultBody = byId<HTMLElement>("resultBody");
+
+const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+let reducedMotion = motionQuery.matches;
+motionQuery.addEventListener("change", (event) => {
+  reducedMotion = event.matches;
+});
+
+const loadProgress = (): Record<string, number> => {
+  try {
+    const raw = localStorage.getItem(STORAGE_PROGRESS);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const result: Record<string, number> = {};
+    for (const level of LEVELS) {
+      const value = (parsed as Record<string, unknown>)[level.id];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        result[level.id] = Math.min(3, Math.max(0, Math.floor(value)));
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+};
+
+const loadSound = (): boolean => {
+  try {
+    return localStorage.getItem(STORAGE_SOUND) !== "off";
+  } catch {
+    return true;
+  }
+};
+
+let progress = loadProgress();
+let soundEnabled = loadSound();
+const audio = new GameAudio(soundEnabled);
+
+let mode: Mode = "menu";
+let levelIndex = 0;
+let level: Level = LEVELS[0];
+let terrain = new Terrain(level.terrain);
+let parts: PlacedPart[] = [];
+const builds = new Map<string, PlacedPart[]>();
+let selected: PartKind | null = null;
+let activeCategory: PartCategory = "structure";
+let placementRot = 0;
+let hover: { col: number; row: number } | null = null;
+let vehicle: Vehicle | null = null;
+let run: RunState | null = null;
+let camera = { x: 3, y: 1 };
+let insets: Insets = { top: 150, bottom: 180 };
+let viewport = { w: window.innerWidth, h: window.innerHeight };
+let buttonDrive = 0;
+let keyDrive = 0;
+let clock = 0;
+let lastFrame = performance.now();
+let toastTimer = 0;
+let lastStarKey = "";
+
+const remaining = (kind: PartKind) => {
+  const used = parts.reduce((count, part) => count + (part.kind === kind ? 1 : 0), 0);
+  return Math.max(0, (level.inventory[kind] ?? 0) - used);
+};
+
+const cellKey = (col: number, row: number) => `${col},${row}`;
+
+const frameAt = (cell: { col: number; row: number }) =>
+  parts.find((part) => part.kind === "frame" && part.col === cell.col && part.row === cell.row);
+
+const engineAt = (cell: { col: number; row: number }) =>
+  parts.find((part) => isEngineKind(part.kind) && part.col === cell.col && part.row === cell.row);
+
+const topAt = (cell: { col: number; row: number }) =>
+  parts.find((part) => isTopMountedKind(part.kind) && part.col === cell.col && part.row === cell.row);
+
+const wheelAt = (cell: { col: number; row: number }) =>
+  parts.find((part) => part.kind === "wheel" && part.col === cell.col && part.row === cell.row);
+
+const rocketAt = (cell: { col: number; row: number }) =>
+  parts.find((part) => part.kind === "rocket" && part.col === cell.col && part.row === cell.row);
+
+const adjacentFrame = (cell: { col: number; row: number }, frames = new Set(
+  parts.filter((part) => part.kind === "frame").map((part) => cellKey(part.col, part.row)),
+)) =>
+  [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) =>
+    frames.has(cellKey(cell.col + dx, cell.row + dy)),
+  );
+
+const frameBelow = (cell: { col: number; row: number }) =>
+  parts.some((part) => part.kind === "frame" && part.col === cell.col && part.row === cell.row + 1);
+
+const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
+  const frames: PlacedPart[] = [];
+  const frameCells = new Set<string>();
+  const wheels: PlacedPart[] = [];
+  const wheelCells = new Set<string>();
+  const engines: PlacedPart[] = [];
+  const engineCells = new Set<string>();
+  const top: PlacedPart[] = [];
+  const rockets: PlacedPart[] = [];
+  const occupied = new Set<string>();
+
+  for (const part of input) {
+    if (part.kind === "frame") {
+      const key = cellKey(part.col, part.row);
+      if (frameCells.has(key)) continue;
+      frameCells.add(key);
+      frames.push({ ...part, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
+    } else if (part.kind === "wheel") {
+      const key = cellKey(part.col, part.row);
+      if (wheelCells.has(key)) continue;
+      wheelCells.add(key);
+      wheels.push({ ...part, rot: 0 });
+    } else if (isEngineKind(part.kind)) {
+      engines.push({ ...part });
+    } else if (isTopMountedKind(part.kind)) {
+      top.push({ ...part });
+    } else {
+      rockets.push({ ...part });
+    }
+  }
+
+  const result: PlacedPart[] = [...frames];
+
+  for (const engine of engines) {
+    let col = engine.col;
+    let row = engine.row;
+    if (!frameCells.has(cellKey(col, row))) {
+      if (frameCells.has(cellKey(col, row + 1))) row += 1;
+      else continue;
+    }
+    const key = cellKey(col, row);
+    if (engineCells.has(key)) continue;
+    engineCells.add(key);
+    result.push({ ...engine, col, row, rot: ((engine.rot ?? 0) % 4 + 4) % 4 });
+  }
+
+  for (const part of top) {
+    let col = part.col;
+    let row = part.row;
+    if (!frameCells.has(cellKey(col, row + 1))) {
+      if (frameCells.has(cellKey(col, row))) {
+        const above = cellKey(col, row - 1);
+        if (frameCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
+        row -= 1;
+      } else {
+        continue;
+      }
+    }
+    const key = cellKey(col, row);
+    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    occupied.add(key);
+    result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
+  }
+
+  for (const part of rockets) {
+    let col = part.col;
+    let row = part.row;
+    if (frameCells.has(cellKey(col, row))) {
+      const above = cellKey(col, row - 1);
+      if (frameCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
+      row -= 1;
+    }
+    const key = cellKey(col, row);
+    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    if (!adjacentFrame({ col, row }, frameCells)) continue;
+    occupied.add(key);
+    result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
+  }
+
+  for (const wheel of wheels) {
+    const key = cellKey(wheel.col, wheel.row);
+    if (frameCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
+    if (!adjacentFrame(wheel, frameCells)) continue;
+    occupied.add(key);
+    result.push(wheel);
+  }
+
+  return result;
+};
+
+const partsInCategory = (category: PartCategory) =>
+  AVAILABLE_PARTS(level).filter((kind) => PART_CATEGORY[kind] === category);
+
+const categoriesForLevel = () =>
+  CATEGORY_ORDER.filter((category) => partsInCategory(category).length > 0);
+
+const firstAvailableInCategory = (category: PartCategory) =>
+  partsInCategory(category).find((kind) => remaining(kind) > 0) ?? null;
+
+const ensureCategory = () => {
+  const categories = categoriesForLevel();
+  if (!categories.includes(activeCategory)) activeCategory = categories[0] ?? "structure";
+};
+
+const isUnlocked = (index: number) =>
+  index === 0 || Object.prototype.hasOwnProperty.call(progress, LEVELS[index - 1].id);
+
+const currentLevel = (): number => {
+  for (let index = 0; index < LEVELS.length; index++) {
+    if (isUnlocked(index) && !Object.prototype.hasOwnProperty.call(progress, LEVELS[index].id)) {
+      return index;
+    }
+  }
+  return -1;
+};
+
+const saveProgress = () => {
+  try {
+    localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress));
+  } catch {
+    // storage can be unavailable in private modes; the game still runs for this session
+  }
+};
+
+const announce = (message: string) => {
+  liveStatus.textContent = "";
+  window.setTimeout(() => {
+    liveStatus.textContent = message;
+  }, 30);
+};
+
+const toast = (message: string) => {
+  toastEl.textContent = message;
+  toastEl.classList.add("is-visible");
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.classList.remove("is-visible");
+  }, 3600);
+};
+
+const starSvg = (filled: boolean) =>
+  `<svg class="star ${filled ? "is-filled" : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5l2.95 5.98 6.6.96-4.78 4.66 1.13 6.58L12 17.57l-5.9 3.11 1.13-6.58L2.45 9.44l6.6-.96z" fill="currentColor"/></svg>`;
+
+const renderHudStars = (count: number, label: string) => {
+  const key = `${count}|${label}`;
+  if (key === lastStarKey) return;
+  lastStarKey = key;
+  hudStars.innerHTML = [0, 1, 2].map((index) => starSvg(index < count)).join("");
+  hudStars.setAttribute("aria-label", label);
+};
+
+const formatTime = (seconds: number) => {
+  const total = Math.max(0, Math.floor(seconds));
+  const mins = String(Math.floor(total / 60)).padStart(2, "0");
+  const secs = String(total % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+};
+
+const updateSoundButton = () => {
+  soundLabel.textContent = soundEnabled ? "音效：开" : "音效：关";
+  soundBtn.setAttribute("aria-pressed", String(soundEnabled));
+  soundBtn.setAttribute("aria-label", soundEnabled ? "关闭音效" : "开启音效");
+  soundWave.style.display = soundEnabled ? "" : "none";
+};
+
+const renderLevelDeck = () => {
+  const active = currentLevel();
+  const allComplete = LEVELS.every((entry) => Object.prototype.hasOwnProperty.call(progress, entry.id));
+  const deckNote = document.getElementById("deckNote");
+  if (deckNote) {
+    deckNote.textContent = allComplete ? "所有蛋糕都到手了，想改车随时开工。" : "最好成绩记在这台设备里";
+  }
+  levelDeck.innerHTML = LEVELS.map((entry, index) => {
+    const unlocked = isUnlocked(index);
+    const completed = Object.prototype.hasOwnProperty.call(progress, entry.id);
+    const stars = progress[entry.id] ?? 0;
+    const isCurrent = index === active;
+    const action = !unlocked ? "先过上一关" : completed ? "再改一版" : isCurrent ? "接着开工" : "进车间";
+    const cardClass = `level-card${isCurrent ? " is-current" : ""}`;
+    return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="第 ${index + 1} 关，${entry.name}。${entry.blurb}。${unlocked ? `最好成绩 ${stars} 颗星。${action}` : "尚未解锁，先通过上一关。"}">
+      <span class="level-num">${String(index + 1).padStart(2, "0")}</span>
+      <span class="level-main">
+        <span class="level-top">
+          <span class="level-name">${entry.name}</span>
+          <span class="level-go">${action}</span>
+        </span>
+        <span class="level-desc">${entry.blurb}</span>
+        <span class="star-row" aria-hidden="true">${[0, 1, 2].map((star) => starSvg(star < stars)).join("")}</span>
+      </span>
+    </button>`;
+  }).join("");
+};
+
+const updateHudBase = () => {
+  hudNum.textContent = String(levelIndex + 1).padStart(2, "0");
+  hudName.textContent = level.name;
+  const best = progress[level.id] ?? 0;
+  hudTimer.hidden = mode !== "run";
+  if (mode === "run" && run) {
+    hudGoal.textContent = "目标：蛋糕 · 捡星";
+    const collected = run.stars.filter((star) => star.collected).length;
+    renderHudStars(collected, `已捡 ${collected}/3 颗星`);
+  } else {
+    hudGoal.textContent = `送到蛋糕 · ${level.stars.length} 颗星`;
+    renderHudStars(best, `最好成绩 ${best}/3 颗星`);
+    hudTimer.hidden = true;
+    hudTimer.textContent = "--:--";
+    hudTimer.setAttribute("aria-label", "试跑时显示用时");
+  }
+};
+
+const componentEntries = () => {
+  if (!vehicle) return [] as Array<{ part: Vehicle["parts"][number]; index: number; label: string }>;
+  const counts = new Map<PartKind, number>();
+  const entries: Array<{ part: Vehicle["parts"][number]; index: number; label: string }> = [];
+  vehicle.parts.forEach((part, index) => {
+    if (!isDeviceKind(part.kind)) return;
+    const next = (counts.get(part.kind) ?? 0) + 1;
+    counts.set(part.kind, next);
+    entries.push({ part, index, label: `${PARTS[part.kind].name} ${next}` });
+  });
+  return entries;
+};
+
+const renderPartsPanel = () => {
+  if (!run || !vehicle) {
+    partsPanel.hidden = true;
+    partsBtn.hidden = true;
+    return;
+  }
+  const entries = componentEntries();
+  partsBtn.hidden = entries.length === 0;
+  if (entries.length === 0) {
+    partsPanel.hidden = true;
+    return;
+  }
+  partsList.innerHTML = entries
+    .map(
+      ({ part, index, label }) => `<button class="part-switch${part.active ? " is-on" : ""}" type="button" data-part-index="${index}" aria-pressed="${part.active}" aria-label="${label}，${part.active ? "开" : "关"}">
+        <span class="switch-dot" aria-hidden="true"></span>
+        <span class="switch-name">${label}</span>
+        <span class="switch-state" aria-hidden="true">${part.active ? "开" : "关"}</span>
+      </button>`,
+    )
+    .join("");
+  partsBtn.setAttribute("aria-label", `运行中开关组件，共 ${entries.length} 个`);
+};
+
+const setPartsPanel = (open: boolean) => {
+  if (!open || !run || !vehicle) {
+    partsPanel.hidden = true;
+    partsBtn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  renderPartsPanel();
+  partsPanel.hidden = false;
+  partsBtn.setAttribute("aria-expanded", "true");
+  partsList.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+};
+
+const toggleComponent = (index: number) => {
+  const part = vehicle?.parts[index];
+  if (!part || !isDeviceKind(part.kind)) return;
+  part.active = !part.active;
+  audio.click();
+  renderPartsPanel();
+  syncRunControls();
+  announce(`${PARTS[part.kind].name}${part.active ? "开" : "关"}。`);
+};
+
+const syncRunControls = () => {
+  const activeRockets = vehicle?.rockets.filter((rocket) => rocket.active).length ?? 0;
+  const active = run?.status === "running";
+  rocketBtn.hidden = activeRockets === 0;
+  if (activeRockets > 0) {
+    rocketBtn.disabled = !run || run.rocketUsed || !active;
+    rocketBtn.innerHTML = run?.rocketUsed
+      ? "火箭已点火"
+      : `点燃火箭 <span class="rocket-count" id="rocketCount">${activeRockets}</span>`;
+  }
+  for (const button of driveButtons) button.disabled = !active;
+  const hasRocket = activeRockets > 0;
+  runHint.textContent = hasRocket
+    ? "方向键加减速 · 组件可开关 · 空格点火"
+    : "方向键加减速 · 组件可开关";
+  restartBtn.disabled = !run;
+  workshopBtn.disabled = !run;
+  renderPartsPanel();
+};
+
+const updateRotateButton = () => {
+  const label = ROT_LABELS[placementRot] ?? "0°";
+  rotateLabel.textContent = label;
+  rotateBtn.disabled = !selected;
+  if (!selected) {
+    rotateBtn.setAttribute("aria-label", "先选一个零件，再调整朝向");
+    rotateBtn.title = "先选零件";
+    return;
+  }
+  if (selected === "wheel" || selected === "balloon") {
+    rotateBtn.setAttribute("aria-label", `${PARTS[selected].name} 不用朝向`);
+    rotateBtn.title = `${PARTS[selected].name} 不用朝向`;
+    return;
+  }
+  rotateBtn.setAttribute("aria-label", `旋转 ${PARTS[selected].name} 的朝向，当前 ${label}`);
+  rotateBtn.title = `旋转 ${PARTS[selected].name}（R）`;
+};
+
+const renderPartTabs = () => {
+  const categories = categoriesForLevel();
+  partTabs.innerHTML = categories
+    .map((category) => {
+      const count = partsInCategory(category).reduce((sum, kind) => sum + remaining(kind), 0);
+      const label = CATEGORY_LABEL[category];
+      return `<button class="part-tab" type="button" data-category="${category}" aria-pressed="${activeCategory === category}" aria-label="${label}，剩余 ${count} 个零件">
+        ${label}
+        <span class="part-tab-count" aria-hidden="true">${count}</span>
+      </button>`;
+    })
+    .join("");
+};
+
+const renderInventory = () => {
+  ensureCategory();
+  const kinds = partsInCategory(activeCategory);
+  inventory.innerHTML = kinds
+    .map((kind) => {
+      const count = remaining(kind);
+      const isSelected = selected === kind;
+      return `<button class="inv-tile" type="button" data-kind="${kind}" aria-pressed="${isSelected}" ${count === 0 ? "disabled" : ""} aria-label="${PARTS[kind].name}，还剩 ${count} 个。${PARTS[kind].hint}" title="${PARTS[kind].hint}">
+        ${PART_ICONS[kind]}
+        <span class="inv-name">${PARTS[kind].name}</span>
+        <span class="inv-count" aria-hidden="true">${count}</span>
+      </button>`;
+    })
+    .join("");
+  clearBtn.disabled = parts.length === 0;
+  renderPartTabs();
+  updateRotateButton();
+};
+
+const updateBuildTip = () => {
+  if (!selected) {
+    buildTip.textContent = parts.length
+      ? "点已放零件收回，或者切换分类继续装。"
+      : "先选零件，再点工作台上的格子";
+    return;
+  }
+  const kind = selected;
+  const left = remaining(kind);
+  if (left <= 0) {
+    buildTip.textContent = `${PARTS[kind].name} 用完了。点已放零件收回，或者换一个。`;
+    return;
+  }
+  if (kind === "frame") {
+    buildTip.textContent = "点空格放空心木框。引擎塞进框里，其他部件挂在框边或框顶。";
+    return;
+  }
+  if (kind === "wheel") {
+    buildTip.textContent = "点木框外侧相邻格放轮子。";
+    return;
+  }
+  if (isEngineKind(kind)) {
+    buildTip.textContent = `点木框的空心放 ${PARTS[kind].name}。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    return;
+  }
+  if (kind === "rocket") {
+    buildTip.textContent = `火箭贴框边或框顶。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    return;
+  }
+  if (kind === "balloon") {
+    buildTip.textContent = "点木框顶上的空格放气球。它一直向上拽。";
+    return;
+  }
+  if (kind === "umbrella") {
+    buildTip.textContent = "点木框顶上的空格放雨伞。张开后兜住空气。";
+    return;
+  }
+  if (kind === "wing") {
+    buildTip.textContent = `点木框顶上的空格放机翼。按 R 转向，当前 ${ROT_LABELS[placementRot] ?? "0°"}。`;
+    return;
+  }
+  if (kind === "tail") {
+    buildTip.textContent = "点木框顶上的空格放尾翼。速度越快越稳。";
+    return;
+  }
+  buildTip.textContent = "点已放零件收回，或者切换分类。";
+};
+
+const setCategory = (category: PartCategory) => {
+  activeCategory = category;
+  selected = firstAvailableInCategory(category);
+  placementRot = 0;
+  renderInventory();
+  updateBuildTip();
+  audio.click();
+  canvas.focus({ preventScroll: true });
+  announce(`${CATEGORY_LABEL[category]}分类。`);
+};
+
+const syncModeDom = () => {
+  menuScreen.hidden = mode !== "menu";
+  hud.hidden = mode === "menu";
+  buildDock.hidden = mode !== "build";
+  runDock.hidden = mode !== "run";
+  progressEl.hidden = mode !== "run";
+  menuBtn.hidden = mode === "menu";
+  canvas.classList.toggle("is-placing", mode === "build");
+  canvas.tabIndex = mode === "menu" ? -1 : 0;
+  if (mode === "build") {
+    renderInventory();
+    updateBuildTip();
+  }
+  if (mode === "run") syncRunControls();
+  updateHudBase();
+  measureInsets();
+};
+
+const measureInsets = () => {
+  const topHeight = topbar.getBoundingClientRect().height;
+  const dock = mode === "build" ? buildDock : mode === "run" ? runDock : null;
+  const dockHeight = dock && !dock.hidden ? dock.getBoundingClientRect().height : 0;
+  document.documentElement.style.setProperty("--dock-height", `${Math.round(dockHeight)}px`);
+  insets = {
+    top: topHeight + (mode === "menu" ? 0 : 92),
+    bottom: dockHeight > 0 ? dockHeight + 14 : 0,
+  };
+};
+
+const resize = () => {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  viewport = { w: window.innerWidth, h: window.innerHeight };
+  canvas.width = Math.round(viewport.w * dpr);
+  canvas.height = Math.round(viewport.h * dpr);
+  canvas.style.width = `${viewport.w}px`;
+  canvas.style.height = `${viewport.h}px`;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  measureInsets();
+};
+
+const saveBuild = () => {
+  builds.set(level.id, parts.map((part) => ({ ...part })));
+};
+
+const setMode = (next: Mode) => {
+  if (mode === "run" && next !== "run") {
+    audio.stopEngine();
+    buttonDrive = 0;
+    keyDrive = 0;
+  }
+  mode = next;
+  document.body.dataset.mode = next;
+  syncModeDom();
+  if (next === "build") {
+    ensureCategory();
+    if (!selected || remaining(selected) === 0 || PART_CATEGORY[selected] !== activeCategory) {
+      selected = firstAvailableInCategory(activeCategory);
+    }
+    renderInventory();
+    updateBuildTip();
+  }
+};
+
+const stopRun = () => {
+  audio.stopEngine();
+  run = null;
+  vehicle = null;
+  buttonDrive = 0;
+  keyDrive = 0;
+  setPartsPanel(false);
+  updateDriveVisual();
+};
+
+const loadLevel = (index: number) => {
+  const nextIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+  if (!isUnlocked(nextIndex)) return;
+  if (mode === "build" || mode === "run") saveBuild();
+  levelIndex = nextIndex;
+  level = LEVELS[nextIndex];
+  terrain = new Terrain(level.terrain);
+  parts = normalizeBuild(builds.get(level.id) ?? []);
+  activeCategory = categoriesForLevel()[0] ?? "structure";
+  selected = firstAvailableInCategory(activeCategory);
+  placementRot = 0;
+  hover = { col: 3, row: 2 };
+  vehicle = null;
+  run = null;
+  camera = { x: level.spawnX + 4, y: terrain.height(level.spawnX) + 0.8 };
+  if (resultDialog.open) resultDialog.close();
+  setMode("build");
+  renderLevelDeck();
+  canvas.focus({ preventScroll: true });
+  announce(`第 ${nextIndex + 1} 关，${level.name}。${level.hint}`);
+};
+
+const backToMenu = () => {
+  if (mode === "build" || mode === "run") saveBuild();
+  stopRun();
+  if (resultDialog.open) resultDialog.close();
+  setMode("menu");
+  renderLevelDeck();
+  window.requestAnimationFrame(() => {
+    const target =
+      levelDeck.querySelector<HTMLButtonElement>(".level-card.is-current") ??
+      levelDeck.querySelector<HTMLButtonElement>(".level-card:not([disabled])");
+    target?.focus({ preventScroll: true });
+  });
+  announce("关卡选择");
+};
+
+const backToWorkshop = () => {
+  if (resultDialog.open) resultDialog.close();
+  stopRun();
+  setMode("build");
+  canvas.focus({ preventScroll: true });
+  announce("回到车间。");
+};
+
+const validateBuild = (): boolean => {
+  const frames = parts.filter((part) => part.kind === "frame");
+  if (parts.length === 0) {
+    toast("工作台是空的。先放一块木框当车身。");
+    return false;
+  }
+  if (!frames.length) {
+    toast("没有木框，这堆零件连不成车。");
+    return false;
+  }
+  if (!isConnected(frames)) {
+    toast("木框要边对边连成一整块，再试跑。");
+    return false;
+  }
+  for (const engine of parts.filter((part) => isEngineKind(part.kind))) {
+    if (!frameAt(engine)) {
+      toast(`${PARTS[engine.kind].name} 必须塞进空心木框。`);
+      return false;
+    }
+    const sameCell = parts.filter(
+      (part) => isEngineKind(part.kind) && part.col === engine.col && part.row === engine.row,
+    );
+    if (sameCell.length > 1) {
+      toast("一个木框只能塞一个引擎。");
+      return false;
+    }
+  }
+  for (const top of parts.filter((part) => isTopMountedKind(part.kind))) {
+    if (frameAt(top) || !frameBelow(top)) {
+      toast(`${PARTS[top.kind].name} 要装在木框顶上，不能塞进框里。`);
+      return false;
+    }
+  }
+  for (const rocket of parts.filter((part) => part.kind === "rocket")) {
+    if (frameAt(rocket) || !adjacentFrame(rocket)) {
+      toast("火箭要贴在木框边或框顶。");
+      return false;
+    }
+  }
+  for (const wheel of parts.filter((part) => part.kind === "wheel")) {
+    if (frameAt(wheel) || !adjacentFrame(wheel)) {
+      toast("轮子要贴在木框外侧相邻格。");
+      return false;
+    }
+  }
+  const hasRocket = parts.some((part) => part.kind === "rocket");
+  const hasEngine = parts.some((part) => isEngineKind(part.kind));
+  const hasWheel = parts.some((part) => part.kind === "wheel");
+  if (!hasRocket && (!hasEngine || !hasWheel)) {
+    toast("它动不了：装轮子和引擎，或者装个火箭。");
+    return false;
+  }
+  return true;
+};
+
+const makeStars = (): WorldStar[] =>
+  level.stars.map((spec) => ({
+    x: spec.x,
+    y: spec.y ?? terrain.height(spec.x) + (spec.h ?? 1.4),
+    collected: false,
+  }));
+
+const launch = () => {
+  if (!validateBuild()) return;
+  setPartsPanel(false);
+  saveBuild();
+  buttonDrive = 0;
+  keyDrive = 0;
+  updateDriveVisual();
+  vehicle = assembleVehicle(parts, terrain, level.spawnX);
+  run = {
+    time: 0,
+    stars: makeStars(),
+    particles: [],
+    rocketLeft: 0,
+    rocketOn: false,
+    rocketUsed: false,
+    status: "running",
+    loseReason: "",
+    resultShown: false,
+    dustCooldown: 0,
+    smokeCooldown: 0,
+    hintShown: false,
+    lowSpeedTime: 0,
+    flipTime: 0,
+  };
+  camera = {
+    x: Math.min(level.goalX + 3, level.spawnX + 4),
+    y: terrain.height(level.spawnX) + 0.8,
+  };
+  lastStarKey = "";
+  toastEl.classList.remove("is-visible");
+  setMode("run");
+  updateDriveVisual();
+  audio.launch();
+  audio.startEngine();
+  canvas.focus({ preventScroll: true });
+  announce(`开始试跑，第 ${levelIndex + 1} 关，${level.name}。`);
+};
+
+const updateDriveVisual = () => {
+  const drive = buttonDrive || keyDrive;
+  for (const button of driveButtons) {
+    const direction = Number(button.dataset.drive);
+    button.classList.toggle("is-held", direction === drive);
+    button.setAttribute("aria-pressed", String(direction === drive));
+  }
+};
+
+const fireRocket = () => {
+  const rockets = vehicle?.rockets.filter((rocket) => rocket.active).length ?? 0;
+  if (!run || !vehicle || run.status !== "running" || run.rocketUsed || rockets === 0) return;
+  run.rocketUsed = true;
+  run.rocketLeft = 1.35;
+  run.rocketOn = true;
+  syncRunControls();
+  audio.rocket();
+  announce("火箭点火。");
+};
+
+const addParticle = (particle: Particle) => {
+  if (!run) return;
+  run.particles.push(particle);
+  if (run.particles.length > 160) run.particles.splice(0, run.particles.length - 160);
+};
+
+const sparkleAt = (x: number, y: number) => {
+  if (reducedMotion) return;
+  for (let index = 0; index < 9; index++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1 + Math.random() * 2.4;
+    addParticle({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed + 1.2,
+      life: 0.5 + Math.random() * 0.4,
+      maxLife: 0.9,
+      size: 0.04 + Math.random() * 0.05,
+      color: index % 3 === 0 ? "rgba(246, 238, 219, ALPHA)" : "rgba(184, 67, 44, ALPHA)",
+      kind: "spark",
+      angle: Math.random() * Math.PI,
+      spin: (Math.random() - 0.5) * 6,
+    });
+  }
+};
+
+const updateParticles = (dt: number) => {
+  if (!run) return;
+  for (let index = run.particles.length - 1; index >= 0; index--) {
+    const particle = run.particles[index];
+    particle.life -= dt;
+    if (particle.life <= 0) {
+      run.particles.splice(index, 1);
+      continue;
+    }
+    const gravity =
+      particle.kind === "confetti" ? 4.2 : particle.kind === "smoke" ? -0.35 : particle.kind === "dust" ? 1.2 : 2.4;
+    particle.vy -= gravity * dt;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.angle += particle.spin * dt;
+    if (particle.kind === "smoke") {
+      particle.size += dt * 0.14;
+    }
+  }
+};
+
+const updateCamera = (dt: number) => {
+  if (!vehicle) return;
+  const targetX = Math.max(
+    level.spawnX + 3,
+    Math.min(level.goalX + 3, vehicle.x + Math.max(-1.5, Math.min(3.2, vehicle.vx * 0.4))),
+  );
+  const targetY = Math.max(terrain.height(vehicle.x) + 0.35, vehicle.y - 3);
+  const ease = reducedMotion ? 1 : Math.min(1, dt * 4);
+  camera.x += (targetX - camera.x) * ease;
+  camera.y += (targetY - camera.y) * Math.min(1, dt * 3);
+};
+
+const showResult = (win: boolean) => {
+  if (!run || run.resultShown) return;
+  run.resultShown = true;
+  setPartsPanel(false);
+  const got = run.stars.filter((star) => star.collected).length;
+  const hasNext = levelIndex + 1 < LEVELS.length;
+  const perfect = got === level.stars.length;
+  const starMarkup = `<div class="result-stars" aria-label="获得 ${got} 颗星">${[0, 1, 2]
+    .map((index) => starSvg(index < got))
+    .join("")}</div>`;
+  const copy = win
+    ? !hasNext && perfect
+      ? "所有关卡的蛋糕都到手了。车间里的猪还想再折腾一版。"
+      : perfect
+        ? "三颗星全捡到了。猪表示这辆车还能再野一点。"
+        : got === 0
+          ? "蛋糕到了，星星还在半路。回车间补点装备，再跑一趟。"
+          : `捡到 ${got}/3 颗星。还有 ${3 - got} 颗落在半路，换套图纸可以再捡。`
+    : run.loseReason;
+  const actions = win
+    ? hasNext
+      ? `<button class="btn btn-primary" type="button" data-result="next">下一关</button>
+         <button class="btn btn-quiet" type="button" data-result="workshop">回车间</button>
+         <button class="btn btn-quiet" type="button" data-result="menu">回关卡</button>`
+      : `<button class="btn btn-primary" type="button" data-result="menu">回关卡</button>
+         <button class="btn btn-quiet" type="button" data-result="workshop">回车间</button>
+         <button class="btn btn-quiet" type="button" data-result="retry">再试一次</button>`
+    : `<button class="btn btn-primary" type="button" data-result="workshop">回车间</button>
+       <button class="btn btn-quiet" type="button" data-result="retry">再试一次</button>
+       <button class="btn btn-quiet" type="button" data-result="menu">回关卡</button>`;
+  resultBody.innerHTML = `
+    <p class="result-kicker">第 ${levelIndex + 1} 关 · ${level.name}</p>
+    <h2 class="result-title" id="resultTitle">${win ? (hasNext ? "蛋糕到手！" : "全部通关！") : "车没到蛋糕"}</h2>
+    ${win ? starMarkup : ""}
+    <p class="result-copy">${copy}</p>
+    <div class="result-actions">${actions}</div>
+    ${win && !perfect ? '<p class="result-note">星星记录会留在这台设备上。</p>' : ""}
+  `;
+  if (!resultDialog.open) resultDialog.showModal();
+  const primary = resultBody.querySelector<HTMLButtonElement>(".btn-primary");
+  primary?.focus();
+  announce(win ? `蛋糕到手，获得 ${got} 颗星。` : `试跑失败。${copy}`);
+};
+
+const finishRun = (win: boolean) => {
+  if (!run || run.status !== "running") return;
+  run.status = win ? "won" : "lost";
+  run.rocketOn = false;
+  audio.stopEngine();
+  if (win) {
+    audio.win();
+    const got = run.stars.filter((star) => star.collected).length;
+    if (!Object.prototype.hasOwnProperty.call(progress, level.id) || got > progress[level.id]) {
+      progress[level.id] = got;
+      saveProgress();
+    }
+    renderLevelDeck();
+    for (let index = 0; index < (reducedMotion ? 0 : 46); index++) {
+      addParticle({
+        x: level.goalX + (Math.random() - 0.5) * 2,
+        y: terrain.height(level.goalX) + 1.4 + Math.random() * 1.6,
+        vx: (Math.random() - 0.5) * 5,
+        vy: 2 + Math.random() * 5,
+        life: 1.4 + Math.random() * 1.1,
+        maxLife: 2.5,
+        size: 0.05 + Math.random() * 0.05,
+        color: ["rgba(184, 67, 44, ALPHA)", "rgba(127, 166, 63, ALPHA)", "rgba(246, 238, 219, ALPHA)", "rgba(200, 143, 79, ALPHA)"][
+          index % 4
+        ],
+        kind: "confetti",
+        angle: Math.random() * Math.PI,
+        spin: (Math.random() - 0.5) * 9,
+      });
+    }
+  } else {
+    audio.lose();
+  }
+  updateHudBase();
+  syncRunControls();
+  const captured = run;
+  const delay = win ? 750 : 450;
+  window.setTimeout(() => {
+    if (mode === "run" && run === captured) showResult(win);
+  }, delay);
+};
+
+const collectStars = () => {
+  if (!run || !vehicle) return;
+  const pig = seatWorld(vehicle);
+  let changed = false;
+  for (const star of run.stars) {
+    if (star.collected) continue;
+    const fromBody = Math.hypot(vehicle.x - star.x, vehicle.y - star.y);
+    const fromPig = Math.hypot(pig.x - star.x, pig.y - star.y);
+    if (fromBody < 1.2 || fromPig < 1.15) {
+      star.collected = true;
+      changed = true;
+      sparkleAt(star.x, star.y);
+      audio.star();
+      announce(`捡到一颗星。`);
+    }
+  }
+  if (changed) {
+    const got = run.stars.filter((star) => star.collected).length;
+    renderHudStars(got, `已捡 ${got}/3 颗星`);
+  }
+};
+
+const emitRunParticles = (dt: number) => {
+  if (!run || !vehicle || reducedMotion) return;
+  run.dustCooldown -= dt;
+  run.smokeCooldown -= dt;
+  if (vehicle.grounded && Math.abs(vehicle.vx) > 1.4 && run.dustCooldown <= 0) {
+    run.dustCooldown = 0.055;
+    for (const wheel of vehicle.wheels) {
+      const point = vehiclePoint(vehicle, wheel.ox, wheel.oy);
+      addParticle({
+        x: point.x + (Math.random() - 0.5) * 0.2,
+        y: point.y - 0.34,
+        vx: -vehicle.vx * 0.12 + (Math.random() - 0.5) * 1.1,
+        vy: 0.4 + Math.random() * 1.1,
+        life: 0.45 + Math.random() * 0.3,
+        maxLife: 0.75,
+        size: 0.045 + Math.random() * 0.055,
+        color: "rgba(200, 143, 79, ALPHA)",
+        kind: "dust",
+        angle: 0,
+        spin: 0,
+      });
+    }
+  }
+  const rocket = vehicle.rockets[0];
+  if (run.rocketOn && run.smokeCooldown <= 0 && rocket) {
+    run.smokeCooldown = 0.045;
+    const angle = vehicle.angle + (rocket.quarter * Math.PI) / 2;
+    const point = vehiclePoint(
+      vehicle,
+      rocket.ox - Math.cos(angle) * 0.55,
+      rocket.oy - Math.sin(angle) * 0.55,
+    );
+    addParticle({
+      x: point.x,
+      y: point.y,
+      vx: -Math.cos(angle) * 2 + (Math.random() - 0.5) * 1.2,
+      vy: -Math.sin(angle) * 2 + (Math.random() - 0.5) * 1.2,
+      life: 0.8 + Math.random() * 0.7,
+      maxLife: 1.5,
+      size: 0.09 + Math.random() * 0.09,
+      color: "rgba(101, 85, 64, ALPHA)",
+      kind: "smoke",
+      angle: 0,
+      spin: 0,
+    });
+  }
+};
+
+const updateRun = (dt: number) => {
+  if (!run || !vehicle) return;
+  if (run.status === "running") {
+    run.time += dt;
+    const drive = buttonDrive || keyDrive;
+    const throttle = drive > 0 ? 1 : drive < 0 ? -0.58 : 0.62;
+    if (run.rocketLeft > 0) {
+      run.rocketLeft -= dt;
+      run.rocketOn = run.rocketLeft > 0;
+    } else {
+      run.rocketOn = false;
+    }
+    stepVehicle(vehicle, terrain, throttle, run.rocketOn, dt);
+    collectStars();
+    emitRunParticles(dt);
+    if (vehicle.engines.some((engine) => engine.active)) {
+      audio.startEngine();
+      audio.updateEngine(Math.abs(vehicle.vx) + Math.abs(vehicle.vy) * 0.25, vehicle.grounded);
+    } else {
+      audio.stopEngine();
+    }
+
+    const speed = Math.hypot(vehicle.vx, vehicle.vy);
+    if (speed < 0.35) run.lowSpeedTime += dt;
+    else run.lowSpeedTime = 0;
+    if (Math.cos(vehicle.angle) < -0.25 && vehicle.grounded) run.flipTime += dt;
+    else run.flipTime = 0;
+    if (!run.hintShown && run.time > 5) {
+      if (run.flipTime > 2.2) {
+        run.hintShown = true;
+        toast("翻车了。按 R 重来，或者回车间把重心调低。");
+      } else if (run.lowSpeedTime > 3.2) {
+        run.hintShown = true;
+        toast(
+          vehicle.rockets.length && !run.rocketUsed
+            ? "卡住了：按空格点燃火箭，或者按住右方向键再试。"
+            : "卡住了：回车间改改轮子和重心。",
+        );
+      }
+    }
+
+    if (vehicle.x > level.goalX - 0.7) {
+      finishRun(true);
+    } else if (vehicle.y < terrain.minElevation - 12) {
+      run.loseReason = "车掉出了场地。下一次把终点方向看准一点。";
+      finishRun(false);
+    }
+  }
+  updateParticles(dt);
+  updateCamera(dt);
+
+  hudTimer.textContent = formatTime(run.time);
+  hudTimer.setAttribute("aria-label", `已用时 ${formatTime(run.time)}`);
+  const ratio = Math.max(0, Math.min(1, (vehicle.x - level.spawnX) / (level.goalX - level.spawnX)));
+  progressFill.style.width = `${ratio * 100}%`;
+  progressPig.style.left = `${Math.min(98.5, Math.max(1.5, ratio * 100))}%`;
+  const got = run.stars.filter((star) => star.collected).length;
+  renderHudStars(got, `已捡 ${got}/3 颗星`);
+};
+
+const frame = (now: number) => {
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+  clock += dt;
+
+  if (mode === "run") updateRun(dt);
+
+  if (mode === "menu") {
+    drawMenuScene(ctx, viewport.w, viewport.h, clock, reducedMotion);
+  } else if (mode === "build") {
+    drawBuild(
+      ctx,
+      viewport.w,
+      viewport.h,
+      { level, parts, selected, placementRot, hover, time: clock, reduced: reducedMotion },
+      insets,
+    );
+  } else if (mode === "run" && vehicle && run) {
+    drawWorld(
+      ctx,
+      viewport.w,
+      viewport.h,
+      {
+        level,
+        terrain,
+        vehicle,
+        camera,
+        stars: run.stars,
+        particles: run.particles,
+        time: clock,
+        rocketOn: run.rocketOn,
+        won: run.status === "won",
+        reduced: reducedMotion,
+      },
+      insets,
+    );
+  }
+  requestAnimationFrame(frame);
+};
+
+const removePart = (part: PlacedPart) => {
+  parts = parts.filter((entry) => entry !== part);
+  toastEl.classList.remove("is-visible");
+  audio.remove();
+  announce(`收回 ${PARTS[part.kind].name}。`);
+  renderInventory();
+  updateBuildTip();
+};
+
+const addPart = (kind: PartKind, cell: { col: number; row: number }) => {
+  parts = [
+    ...parts,
+    {
+      kind,
+      col: cell.col,
+      row: cell.row,
+      rot: kind === "wheel" ? 0 : placementRot,
+    },
+  ];
+  toastEl.classList.remove("is-visible");
+  audio.place();
+  announce(`放下 ${PARTS[kind].name}。还剩 ${remaining(kind)} 个。`);
+  if (remaining(kind) === 0) selected = firstAvailableInCategory(activeCategory);
+  renderInventory();
+  updateBuildTip();
+};
+
+const placeAt = (cell: { col: number; row: number }) => {
+  const frame = frameAt(cell);
+  const engine = engineAt(cell);
+  const top = topAt(cell);
+  const wheel = wheelAt(cell);
+  const rocket = rocketAt(cell);
+
+  if (!selected) {
+    const existing = top ?? engine ?? wheel ?? rocket ?? frame;
+    if (!existing) {
+      toast("先在零件箱里挑一个零件。");
+      return;
+    }
+    removePart(existing);
+    return;
+  }
+
+  if (remaining(selected) <= 0) {
+    toast("这种零件用完了。先收回一个，或者换别的。");
+    return;
+  }
+
+  const kind = selected;
+  if (kind === "frame") {
+    const existing = top ?? engine ?? wheel ?? rocket ?? frame;
+    if (existing) {
+      removePart(existing);
+      return;
+    }
+    addPart("frame", cell);
+    return;
+  }
+
+  if (isEngineKind(kind)) {
+    if (engine) {
+      removePart(engine);
+      return;
+    }
+    if (top || wheel || rocket) {
+      toast("引擎要塞进空心木框，先收回这个部件。");
+      return;
+    }
+    if (!frame) {
+      toast(`${PARTS[kind].name} 必须塞进空心木框。`);
+      return;
+    }
+    addPart(kind, cell);
+    return;
+  }
+
+  if (kind === "wheel" || kind === "rocket") {
+    if (wheel || rocket || top) {
+      removePart(wheel ?? rocket ?? top!);
+      return;
+    }
+    if (frame || engine) {
+      toast(`${PARTS[kind].name} 不能塞进木框，贴在框边或框顶。`);
+      return;
+    }
+    if (!adjacentFrame(cell)) {
+      toast(`${PARTS[kind].name} 要贴在木框外侧。`);
+      return;
+    }
+    addPart(kind, cell);
+    return;
+  }
+
+  if (isTopMountedKind(kind)) {
+    if (top || wheel || rocket) {
+      removePart(top ?? wheel ?? rocket!);
+      return;
+    }
+    if (frame || engine) {
+      toast(`${PARTS[kind].name} 要装在木框顶上，不能塞进框里。`);
+      return;
+    }
+    if (!frameBelow(cell)) {
+      toast(`${PARTS[kind].name} 要装在木框顶上。`);
+      return;
+    }
+    addPart(kind, cell);
+    return;
+  }
+};
+
+const rotatePlacement = () => {
+  if (!selected) {
+    toast("先选一个零件，再调整朝向。");
+    return;
+  }
+  if (selected === "wheel" || selected === "balloon") {
+    toast("轮子和气球不用朝向。");
+    return;
+  }
+  placementRot = (placementRot + 1) % 4;
+  audio.click();
+  updateBuildTip();
+  updateRotateButton();
+  canvas.focus({ preventScroll: true });
+  announce(`${PARTS[selected].name} 朝 ${ROT_LABELS[placementRot]}。`);
+};
+
+const useBlueprint = () => {
+  const blueprint = normalizeBuild(level.blueprint);
+  const counts = new Map<PartKind, number>();
+  for (const part of blueprint) counts.set(part.kind, (counts.get(part.kind) ?? 0) + 1);
+  for (const [kind, count] of counts) {
+    if ((level.inventory[kind] ?? 0) < count) {
+      toast("图纸需要的零件不够，先清空再试。");
+      return;
+    }
+  }
+  parts = blueprint;
+  activeCategory = categoriesForLevel()[0] ?? "structure";
+  selected = null;
+  placementRot = 0;
+  hover = null;
+  audio.place();
+  renderInventory();
+  updateBuildTip();
+  toast("图纸铺好了。点试跑，或者先改两笔。");
+  announce("已套用推荐图纸。");
+};
+
+levelDeck.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-level]");
+  if (!button || button.disabled) return;
+  audio.click();
+  loadLevel(Number(button.dataset.level));
+});
+
+soundBtn.addEventListener("click", () => {
+  soundEnabled = !soundEnabled;
+  audio.setEnabled(soundEnabled);
+  if (soundEnabled) {
+    audio.click();
+    if (mode === "run" && run?.status === "running") audio.startEngine();
+  }
+  try {
+    localStorage.setItem(STORAGE_SOUND, soundEnabled ? "on" : "off");
+  } catch {
+    // preference is session-only when storage is blocked
+  }
+  updateSoundButton();
+  announce(soundEnabled ? "音效已开启。" : "音效已关闭。");
+});
+
+menuBtn.addEventListener("click", () => {
+  audio.click();
+  backToMenu();
+});
+
+clearBtn.addEventListener("click", () => {
+  if (parts.length === 0) return;
+  parts = [];
+  ensureCategory();
+  selected = firstAvailableInCategory(activeCategory);
+  placementRot = 0;
+  hover = null;
+  audio.remove();
+  renderInventory();
+  updateBuildTip();
+  announce("零件全部收回。");
+});
+
+blueprintBtn.addEventListener("click", useBlueprint);
+rotateBtn.addEventListener("click", rotatePlacement);
+partTabs.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-category]");
+  if (!button) return;
+  const category = button.dataset.category as PartCategory;
+  if (!CATEGORY_ORDER.includes(category)) return;
+  setCategory(category);
+});
+launchBtn.addEventListener("click", () => {
+  audio.click();
+  launch();
+});
+restartBtn.addEventListener("click", () => {
+  audio.click();
+  launch();
+});
+workshopBtn.addEventListener("click", () => {
+  audio.click();
+  backToWorkshop();
+});
+rocketBtn.addEventListener("click", fireRocket);
+partsBtn.addEventListener("click", () => {
+  audio.click();
+  setPartsPanel(partsPanel.hidden);
+});
+closePartsBtn.addEventListener("click", () => {
+  audio.click();
+  setPartsPanel(false);
+  partsBtn.focus({ preventScroll: true });
+});
+partsList.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-part-index]");
+  if (!button) return;
+  const index = Number(button.dataset.partIndex);
+  toggleComponent(index);
+  partsList.querySelector<HTMLButtonElement>(`button[data-part-index="${index}"]`)?.focus({ preventScroll: true });
+});
+
+inventory.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-kind]");
+  if (!button || button.disabled) return;
+  const kind = button.dataset.kind as PartKind;
+  if (selected !== kind) placementRot = 0;
+  selected = selected === kind ? null : kind;
+  audio.click();
+  renderInventory();
+  updateBuildTip();
+  canvas.focus({ preventScroll: true });
+  announce(selected ? `选中 ${PARTS[kind].name}。` : "收起了零件。");
+});
+
+for (const button of driveButtons) {
+  const direction = Number(button.dataset.drive);
+  const press = (event: PointerEvent) => {
+    if (mode !== "run" || run?.status !== "running") return;
+    event.preventDefault();
+    buttonDrive = direction;
+    updateDriveVisual();
+    button.setPointerCapture?.(event.pointerId);
+  };
+  const release = () => {
+    if (buttonDrive === direction) buttonDrive = 0;
+    updateDriveVisual();
+  };
+  button.addEventListener("pointerdown", press);
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
+  button.addEventListener("lostpointercapture", release);
+}
+
+resultBody.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-result]");
+  if (!button) return;
+  const action = button.dataset.result;
+  if (resultDialog.open) resultDialog.close();
+  audio.click();
+  if (action === "next") {
+    loadLevel(levelIndex + 1);
+  } else if (action === "retry") {
+    launch();
+  } else if (action === "workshop") {
+    backToWorkshop();
+  } else {
+    backToMenu();
+  }
+});
+
+resultDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  if (resultDialog.open) resultDialog.close();
+  backToWorkshop();
+});
+
+resultDialog.addEventListener("click", (event) => {
+  if (event.target !== resultDialog) return;
+  if (resultDialog.open) resultDialog.close();
+  backToWorkshop();
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (mode !== "build") return;
+  const rect = canvas.getBoundingClientRect();
+  hover = cellAt(
+    getBuildLayout(viewport.w, viewport.h, insets),
+    event.clientX - rect.left,
+    event.clientY - rect.top,
+  );
+});
+
+canvas.addEventListener("pointerleave", () => {
+  if (mode === "build") hover = null;
+});
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (mode !== "build") return;
+  event.preventDefault();
+  canvas.focus({ preventScroll: true });
+  const rect = canvas.getBoundingClientRect();
+  const cell = cellAt(
+    getBuildLayout(viewport.w, viewport.h, insets),
+    event.clientX - rect.left,
+    event.clientY - rect.top,
+  );
+  if (!cell) return;
+  hover = cell;
+  placeAt(cell);
+});
+
+window.addEventListener("keydown", (event) => {
+  if (mode === "menu" || resultDialog.open) return;
+  const target = event.target as HTMLElement | null;
+  const inControl = Boolean(target?.closest("button, a, input, select, textarea"));
+
+  if (mode === "run") {
+    if (/^[1-9]$/.test(event.key)) {
+      const entry = componentEntries()[Number(event.key) - 1];
+      if (entry) {
+        toggleComponent(entry.index);
+        event.preventDefault();
+        return;
+      }
+    }
+    if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") {
+      keyDrive = 1;
+      updateDriveVisual();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
+      keyDrive = -1;
+      updateDriveVisual();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "r" || event.key === "R") {
+      launch();
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "Escape") {
+      if (!partsPanel.hidden) {
+        setPartsPanel(false);
+        partsBtn.focus({ preventScroll: true });
+      } else {
+        backToWorkshop();
+      }
+      event.preventDefault();
+      return;
+    }
+    if (event.code === "Space" && !inControl) {
+      fireRocket();
+      event.preventDefault();
+    }
+    return;
+  }
+
+  if (mode !== "build" || inControl) return;
+  const cursor = hover ?? { col: 3, row: 2 };
+  const deltas: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+    a: [-1, 0],
+    d: [1, 0],
+    w: [0, -1],
+    s: [0, 1],
+    A: [-1, 0],
+    D: [1, 0],
+    W: [0, -1],
+    S: [0, 1],
+  };
+  const delta = deltas[event.key];
+  if (delta) {
+    hover = {
+      col: Math.max(0, Math.min(7, cursor.col + delta[0])),
+      row: Math.max(0, Math.min(5, cursor.row + delta[1])),
+    };
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "r" || event.key === "R") {
+    rotatePlacement();
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "Enter" || event.code === "Space") {
+    placeAt(cursor);
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "Escape") {
+    selected = null;
+    renderInventory();
+    updateBuildTip();
+    announce("收起了零件。");
+    event.preventDefault();
+  }
+});
+
+window.addEventListener("keyup", (event) => {
+  if (mode !== "run") return;
+  if (["ArrowRight", "d", "D"].includes(event.key) && keyDrive === 1) {
+    keyDrive = 0;
+    updateDriveVisual();
+  }
+  if (["ArrowLeft", "a", "A"].includes(event.key) && keyDrive === -1) {
+    keyDrive = 0;
+    updateDriveVisual();
+  }
+});
+
+window.addEventListener("blur", () => {
+  buttonDrive = 0;
+  keyDrive = 0;
+  updateDriveVisual();
+});
+
+window.addEventListener("resize", resize);
+const resizeObserver = new ResizeObserver(() => measureInsets());
+resizeObserver.observe(topbar);
+resizeObserver.observe(buildDock);
+resizeObserver.observe(runDock);
+
+resize();
+updateSoundButton();
+renderLevelDeck();
+setMode("menu");
+announce("欢迎来到造车车间。挑一关开工。");
+requestAnimationFrame(frame);

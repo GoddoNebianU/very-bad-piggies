@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.shots/
+screenshots/*.tmp.png
+*.log
+.DS_Store
+.antislop-pixel/
+.herd/

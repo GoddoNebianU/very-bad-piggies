@@ -1,0 +1,209 @@
+export type PartKind =
+  | "frame"
+  | "wheel"
+  | "engineSmall"
+  | "engine"
+  | "engineBig"
+  | "balloon"
+  | "rocket"
+  | "umbrella"
+  | "wing"
+  | "tail";
+
+export type DeviceKind = Exclude<PartKind, "frame" | "wheel">;
+export type EngineKind = "engineSmall" | "engine" | "engineBig";
+export type PartCategory = "structure" | "power" | "aero" | "gear";
+
+export interface PartDef {
+  kind: PartKind;
+  name: string;
+  hint: string;
+  mass: number;
+  torque?: number;
+  vertical?: number;
+  lift?: number;
+  drag?: number;
+  stability?: number;
+}
+
+export const PART_ORDER: PartKind[] = [
+  "frame",
+  "wheel",
+  "engineSmall",
+  "engine",
+  "engineBig",
+  "balloon",
+  "rocket",
+  "umbrella",
+  "wing",
+  "tail",
+];
+
+export const CATEGORY_ORDER: PartCategory[] = ["structure", "power", "aero", "gear"];
+
+export const CATEGORY_LABEL: Record<PartCategory, string> = {
+  structure: "骨架",
+  power: "动力",
+  aero: "飞行",
+  gear: "装置",
+};
+
+export const PART_CATEGORY: Record<PartKind, PartCategory> = {
+  frame: "structure",
+  wheel: "structure",
+  engineSmall: "power",
+  engine: "power",
+  engineBig: "power",
+  balloon: "aero",
+  wing: "aero",
+  tail: "aero",
+  rocket: "gear",
+  umbrella: "gear",
+};
+
+export const isDeviceKind = (kind: PartKind): kind is DeviceKind => kind !== "frame" && kind !== "wheel";
+
+export const isEngineKind = (kind: PartKind): kind is EngineKind =>
+  kind === "engineSmall" || kind === "engine" || kind === "engineBig";
+
+export const isTopMountedKind = (kind: PartKind): kind is "balloon" | "umbrella" | "wing" | "tail" =>
+  kind === "balloon" || kind === "umbrella" || kind === "wing" || kind === "tail";
+
+export const ROT_LABELS = ["0°", "90°", "180°", "270°"] as const;
+
+export const PARTS: Record<PartKind, PartDef> = {
+  frame: {
+    kind: "frame",
+    name: "木框",
+    hint: "空心车身骨架。引擎塞进框里，轮子和火箭贴在框边，机翼、尾翼、气球和雨伞装在框顶。",
+    mass: 0.9,
+  },
+  wheel: {
+    kind: "wheel",
+    name: "轮子",
+    hint: "贴在木框外侧相邻格，可以装在任意一边。",
+    mass: 0.6,
+  },
+  engineSmall: {
+    kind: "engineSmall",
+    name: "小引擎",
+    hint: "塞进空心木框。轻，扭矩 3.0，够一辆轻车慢慢跑。",
+    mass: 0.55,
+    torque: 3,
+    vertical: 34,
+  },
+  engine: {
+    kind: "engine",
+    name: "引擎",
+    hint: "塞进空心木框。扭矩 5.0，通用动力。",
+    mass: 0.85,
+    torque: 5,
+    vertical: 58,
+  },
+  engineBig: {
+    kind: "engineBig",
+    name: "大引擎",
+    hint: "塞进空心木框。重，扭矩 8.2，爬坡和起飞靠它。",
+    mass: 1.25,
+    torque: 8.2,
+    vertical: 92,
+  },
+  balloon: {
+    kind: "balloon",
+    name: "气球",
+    hint: "装在木框顶上。一直向上拽，两只就能把轻车拎起来。",
+    mass: 0.14,
+  },
+  rocket: {
+    kind: "rocket",
+    name: "火箭",
+    hint: "贴在木框边或框顶。朝向决定冲的方向，点燃后飞一小段。",
+    mass: 0.5,
+  },
+  umbrella: {
+    kind: "umbrella",
+    name: "雨伞",
+    hint: "装在木框顶上。张开后兜住空气，让车掉得慢一些。",
+    mass: 0.3,
+  },
+  wing: {
+    kind: "wing",
+    name: "机翼",
+    hint: "装在木框顶上。速度越快升力越大，反装就是压风板。",
+    mass: 0.35,
+    lift: 1.1,
+    drag: 0.08,
+  },
+  tail: {
+    kind: "tail",
+    name: "尾翼",
+    hint: "装在木框顶上。速度越快，越能把车头稳住。",
+    mass: 0.25,
+    stability: 0.12,
+    drag: 0.02,
+  },
+};
+
+const ENGINE_ICON = (body: string, cylinder: string, extra = "") => `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    ${body}
+    ${cylinder}
+    ${extra}
+  </svg>`;
+
+export const PART_ICONS: Record<PartKind, string> = {
+  frame: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M8 5.5h24a2.5 2.5 0 0 1 2.5 2.5v24a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 32V8A2.5 2.5 0 0 1 8 5.5Z" fill="var(--wood)" stroke="currentColor" stroke-width="2.4"/>
+    <path d="M10.5 10.5h19v19h-19z" fill="var(--paper)" stroke="currentColor" stroke-width="1.8"/>
+    <circle cx="10.5" cy="10.5" r="1.15" fill="currentColor"/><circle cx="29.5" cy="29.5" r="1.15" fill="currentColor"/>
+  </svg>`,
+  wheel: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <circle cx="20" cy="20" r="13" fill="#3a3026" stroke="currentColor" stroke-width="2.4"/>
+    <circle cx="20" cy="20" r="7.4" fill="var(--paper)" stroke="currentColor" stroke-width="2"/>
+    <circle cx="20" cy="20" r="2.3" fill="currentColor"/>
+    <path d="M20 13.4v3.2M20 23.4v3.2M13.4 20h3.2M23.4 20h3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".5"/>
+  </svg>`,
+  engineSmall: ENGINE_ICON(
+    `<rect x="10" y="16" width="18" height="11" rx="3" fill="var(--moss-2)" stroke="currentColor" stroke-width="2.3"/>`,
+    `<circle cx="20" cy="21.5" r="3.2" fill="var(--paper-2)" stroke="currentColor" stroke-width="1.7"/><circle cx="20" cy="21.5" r="1" fill="currentColor"/>`,
+    `<path d="M28 18.5h3.5v6H28" fill="var(--wood)" stroke="currentColor" stroke-width="1.8"/>`,
+  ),
+  engine: ENGINE_ICON(
+    `<rect x="7" y="12.5" width="23" height="16" rx="3.5" fill="var(--moss)" stroke="currentColor" stroke-width="2.4"/>`,
+    `<circle cx="23" cy="20.5" r="5" fill="var(--paper-2)" stroke="currentColor" stroke-width="1.8"/><circle cx="23" cy="20.5" r="1.5" fill="currentColor"/>`,
+    `<path d="M30 16.5h4v8h-4" fill="var(--wood)" stroke="currentColor" stroke-width="2"/><path d="M10.5 12.5V8h5v4.5" fill="var(--paper-2)" stroke="currentColor" stroke-width="2"/>`,
+  ),
+  engineBig: ENGINE_ICON(
+    `<rect x="4.5" y="10.5" width="27" height="19" rx="4" fill="var(--moss-2)" stroke="currentColor" stroke-width="2.5"/>`,
+    `<circle cx="15.5" cy="20" r="4.4" fill="var(--paper-2)" stroke="currentColor" stroke-width="1.8"/><circle cx="15.5" cy="20" r="1.3" fill="currentColor"/><circle cx="26" cy="20" r="4.4" fill="var(--paper-2)" stroke="currentColor" stroke-width="1.8"/><circle cx="26" cy="20" r="1.3" fill="currentColor"/>`,
+    `<path d="M31.5 14.5h4v11h-4" fill="var(--wood)" stroke="currentColor" stroke-width="2.1"/><path d="M8 10.5V6h6v4.5" fill="var(--paper-2)" stroke="currentColor" stroke-width="2"/>`,
+  ),
+  balloon: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M20 26c0 3.5-.2 6.2.5 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="20" cy="15" rx="9.2" ry="10.6" fill="var(--tomato)" stroke="currentColor" stroke-width="2.3"/>
+    <ellipse cx="16.6" cy="11.4" rx="2.5" ry="3.4" fill="var(--paper)" opacity=".55"/>
+    <path d="m17.6 25.5 2.4 2.2 2.4-2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+  </svg>`,
+  rocket: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M8 16.5h16.5c5 0 8.2 1.8 10.5 3.5-2.3 1.7-5.5 3.5-10.5 3.5H8z" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M25 16.5c4.6 0 7.8 1.8 10 3.5-2.2 1.7-5.4 3.5-10 3.5z" fill="var(--tomato)" stroke="currentColor" stroke-width="2.1"/>
+    <path d="m10.5 16.5-4-6v19l4-6" fill="var(--moss-2)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="24" cy="20" r="2.1" fill="var(--ink)"/>
+    <path d="M8 20h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  umbrella: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M5.5 21.5c0-7.4 6.3-12.8 14.5-12.8s14.5 5.4 14.5 12.8c-2.8-2-5.6-2-8.4 0-2-2-4.2-2-6.1 0-2-2-4.1-2-6.1 0-2.8-2-5.6-2-8.4 0z" fill="var(--moss)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M20 21.5v9.3c0 2.8 4 2.8 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <path d="M20 8.8v12.7M10.8 12.2l9.2 9.3M29.2 12.2l-9.2 9.3" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".38"/>
+  </svg>`,
+  wing: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M4.5 24.5c6.2-4.8 15.7-8.2 30.6-8.9-2.8 3.3-7.1 5.9-12.2 7.7-6.4 2.2-13 2.6-18.4 1.2Z" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M30.8 16.2c1.8 1.4 3 2.9 3.8 4.3-2.1.2-4.3.5-6.4 1" fill="var(--moss)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M6 25.5 20 22M6.8 24.5 20 20.5M8.5 23.4 20 18.4" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".4"/>
+    <path d="M20 23.5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  tail: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M19.5 33V8.5c6.2 1.3 10.5 5.4 12.5 11.2-3.4-.4-6.2.2-8.4 1.8 2.1 2.2 3.2 5.2 3.2 8.8-2.6-2.5-5.5-3.7-8.7-3.7" fill="var(--moss)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M20 33h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M20 10.5v19" stroke="currentColor" stroke-width="1.4" opacity=".4"/>
+  </svg>`,
+};

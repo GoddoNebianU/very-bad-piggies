@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2e7cf" />
+    <meta
+      name="description"
+      content="捣蛋猪造车记：拼木板、装轮子、点火箭，把绿皮猪送到蛋糕前的网页物理小游戏。"
+    />
+    <title>捣蛋猪 · 造车记</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <canvas
+        id="stage"
+        tabindex="0"
+        aria-label="捣蛋猪造车场。建造时可以点零件再点格子，也可以选中零件后用方向键移动格子光标、回车放置。试跑时用左右方向键或屏幕按钮控制车速，空格点燃火箭。"
+      ></canvas>
+
+      <header class="topbar">
+        <div class="brand" aria-label="捣蛋猪造车记">
+          <span class="brand-zh">捣蛋猪</span>
+          <span class="brand-sub">造车记</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-quiet sound-btn" id="soundBtn" type="button" aria-pressed="true">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z"
+                fill="currentColor"
+                stroke="currentColor"
+                stroke-linejoin="round"
+              />
+              <path id="soundWave" d="M15.4 8.4a5.2 5.2 0 0 1 0 7.2M18.1 5.8a8.8 8.8 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <span id="soundLabel">音效：开</span>
+          </button>
+          <button class="btn btn-quiet" id="menuBtn" type="button" hidden>关卡选择</button>
+        </div>
+      </header>
+
+      <main id="menuScreen" class="menu-screen" aria-labelledby="gameTitle">
+        <div class="menu-inner">
+          <section class="title-sheet">
+            <p class="eyebrow">拼装 · 试跑 · 翻车 · 再改一版</p>
+            <h1 class="logo" id="gameTitle">
+              <span class="logo-zh">捣蛋猪</span>
+              <span class="logo-en">造车记</span>
+            </h1>
+            <p class="lede">
+              几块木板，两个轮子，一只急着吃蛋糕的绿皮猪。把零件拼成一辆不会散架的车，冲过土坡和沟壑。
+            </p>
+            <dl class="howto">
+              <div>
+                <dt>建造</dt>
+                <dd>零件分骨架、动力、飞行、装置。引擎塞进空心木框，轮子和火箭贴框边，机翼、尾翼、气球和雨伞装框顶。按 R 或转向按钮调整朝向。</dd>
+              </div>
+              <div>
+                <dt>试跑</dt>
+                <dd>发动机自动给油。方向键或按钮加减速，空格点火。组件按钮可以随时开关部件。</dd>
+              </div>
+              <div>
+                <dt>目标</dt>
+                <dd>把猪送到蛋糕前。路上三颗星，能捡就捡。</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="deck" aria-labelledby="deckTitle">
+            <div class="deck-head">
+              <h2 id="deckTitle">挑一关开工</h2>
+              <p id="deckNote">最好成绩记在这台设备里</p>
+            </div>
+            <div class="level-deck" id="levelDeck"></div>
+          </section>
+        </div>
+        <footer class="menu-foot">
+          网页复刻练习，致敬 Rovio 的 Bad Piggies。画面与音效均由代码生成。
+        </footer>
+      </main>
+
+      <section class="hud" id="hud" aria-label="关卡状态" hidden>
+        <div class="hud-card">
+          <span class="hud-num" id="hudNum">01</span>
+          <div class="hud-copy">
+            <strong id="hudName">泥地试车</strong>
+            <span id="hudGoal">把猪送到蛋糕前</span>
+          </div>
+          <div class="hud-readout">
+            <span class="star-row" id="hudStars" role="img" aria-label="已捡星星 0/3"></span>
+            <span class="timer" id="hudTimer">00:00</span>
+          </div>
+        </div>
+        <div class="progress" id="progress" hidden aria-hidden="true">
+          <div class="progress-track"><span class="progress-fill" id="progressFill"></span><span class="progress-pig" id="progressPig"></span></div>
+        </div>
+      </section>
+
+      <section class="dock build-dock" id="buildDock" aria-label="零件箱与建造操作" hidden>
+        <div class="inventory-panel">
+          <div class="palette-head">
+            <p class="dock-label">零件箱 <span id="buildTip">先选零件，再点工作台上的格子</span></p>
+            <button class="rotate-btn" id="rotateBtn" type="button" aria-label="旋转零件朝向，当前 0 度" title="旋转零件朝向（R）" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-1.9 6.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="rotateLabel">0°</span>
+            </button>
+          </div>
+          <div class="part-tabs" id="partTabs" role="group" aria-label="零件分类"></div>
+          <div class="inventory" id="inventory" role="group" aria-label="可用零件"></div>
+        </div>
+        <div class="dock-actions">
+          <button class="btn btn-quiet" id="clearBtn" type="button">清空</button>
+          <button class="btn btn-quiet" id="blueprintBtn" type="button" title="清空现有零件，换成推荐图纸">套用图纸</button>
+          <button class="btn btn-primary" id="launchBtn" type="button">试跑</button>
+        </div>
+      </section>
+
+      <section class="dock run-dock" id="runDock" aria-label="试跑操作" hidden>
+        <div class="drive-controls" role="group" aria-label="车速控制">
+          <button class="drive-btn" type="button" data-drive="-1" aria-label="减速和倒车">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5 7 12l8.5 7z" fill="currentColor" /></svg>
+          </button>
+          <button class="drive-btn" type="button" data-drive="1" aria-label="加速">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5 17 12l-8.5 7z" fill="currentColor" /></svg>
+          </button>
+        </div>
+        <p class="run-hint" id="runHint">车辆自己会走。方向键或屏幕按钮加减速。</p>
+        <div class="run-actions">
+          <button class="btn btn-accent" id="rocketBtn" type="button" hidden>
+            点燃火箭 <span class="rocket-count" id="rocketCount">1</span>
+          </button>
+          <button class="btn btn-quiet" id="partsBtn" type="button" aria-expanded="false" aria-controls="partsPanel" hidden>组件</button>
+          <button class="btn btn-quiet" id="restartBtn" type="button">再试一次</button>
+          <button class="btn btn-quiet" id="workshopBtn" type="button">回车间</button>
+        </div>
+      </section>
+
+      <div class="parts-panel" id="partsPanel" hidden>
+        <div class="parts-panel-head">
+          <strong>运行中开关</strong>
+          <button class="panel-close" id="closePartsBtn" type="button" aria-label="收起组件开关">收起</button>
+        </div>
+        <div class="parts-list" id="partsList" role="group" aria-label="可开关组件"></div>
+        <p class="parts-note">数字键 1-9 也可以开关组件</p>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <p class="sr-only" id="liveStatus" aria-live="polite"></p>
+
+      <dialog class="result-dialog" id="resultDialog" aria-labelledby="resultTitle">
+        <div id="resultBody"></div>
+      </dialog>
+
+      <noscript>
+        <div class="noscript">这个游戏需要启用 JavaScript。工作台暂时开不了门。</div>
+      </noscript>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
