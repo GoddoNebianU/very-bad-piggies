@@ -47,15 +47,15 @@ export const isDeviceKind = (kind) => !isStructureKind(kind) && kind !== "wheel"
 | `spawnX` | 6 | 1.4（与其余 canonical 关卡一致） |
 | terrain | 0–22 地面 0.8，22–52 低地 0，云台 26/21.9 | 连续高坡：0.8 → 8.3，末段平台 54–68 |
 | stars | 3 颗，x 12 / 19 / 24，高度 8–20.2 | 3 颗，x 14 / 30 / 44，离地 1.45–1.5 |
-| blueprint | 3 wood + 2 动力轮 + 4 balloon + propeller + rocket + umbrella | 4 frame + metal + glass + 2 wheel + engine + engineBig |
+| blueprint | 3 wood + 2 动力轮 + 4 balloon + propeller + rocket + umbrella | 4 frame + metal + glass + ballast + 2 wheel + engine + engineBig |
 
-蓝图刻意包含 `metal` 与 `glass`，库存另给 `ballast`，让建造、库存、图纸与试跑四个界面都能看到新材料。库存：
+蓝图包含 `metal`、`glass` 与 `ballast`，让建造网格、库存、图纸与试跑四个界面都能看到三种新材料。库存：
 
 `frame 6, metal 3, ballast 2, glass 3, wheel 2, engineSmall 1, engine 1, engineBig 1, balloon 4, rocket 1, umbrella 1, wing 2, tail 1, tnt 1, spring 1, detacher 1, rope 1`
 
 canonical 原本没有沙盒关卡（4 个关卡后直接是车间），因此新关卡排在 `LEVELS[4]`，仍是关卡列表最后一项；车间/沙盒入口保持原样。
 
-参考蓝图在 canonical 物理下 4.70 s 到达 `goalX = 56`，9.85 kg、9 条焊缝、0 断裂，测试中收集 3 星。
+参考蓝图在 canonical 物理下 5.30 s 到达 `goalX = 56`，14.45 kg、10 条焊缝、0 断裂，测试中收集 3 星。
 
 ## 4. 视觉
 

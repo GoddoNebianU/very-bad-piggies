@@ -148,7 +148,7 @@ const en = {
   "part.metal.name": "Metal frame",
   "part.metal.hint":
     "A steel structural cell. Three times the weld strength of wood and hard to blast apart, but it weighs 2.4 kg.",
-  "part.ballast.name": "Ballast block",
+  "part.ballast.name": "Ballast",
   "part.ballast.hint":
     "A very heavy structural cell, 4.6 kg. The strongest welds in the box; put it low to keep the cart planted.",
   "part.glass.name": "Glass pane",

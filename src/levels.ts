@@ -306,6 +306,7 @@ export const LEVELS: Level[] = [
       { kind: "glass", col: 4, row: 2 },
       { kind: "frame", col: 5, row: 2 },
       { kind: "frame", col: 6, row: 2 },
+      { kind: "ballast", col: 7, row: 2 },
       { kind: "wheel", col: 2, row: 3 },
       { kind: "wheel", col: 5, row: 3 },
       { kind: "engineBig", col: 3, row: 2 },

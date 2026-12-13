@@ -858,6 +858,7 @@ html[lang="en"] .brand-zh {
 .inv-tile {
   position: relative;
   display: flex;
+  flex: none;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
