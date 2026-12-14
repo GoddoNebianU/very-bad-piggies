@@ -8,7 +8,8 @@
     "serve": "bun run build && bun run server.js",
     "dev": "bun run build && bun run server.js",
     "check": "bunx tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "screenshots": "SCREENSHOT=1 bun test tests/mobile-layout.test.ts"
   },
   "devDependencies": {
     "playwright": "1.62.1",

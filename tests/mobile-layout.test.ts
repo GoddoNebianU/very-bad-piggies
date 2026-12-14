@@ -37,6 +37,9 @@ interface DockReport {
 
 const root = new URL("..", import.meta.url).pathname;
 const shotDir = new URL("../screenshots/", import.meta.url).pathname;
+// The screenshots are committed evidence of the current layout, so a plain run
+// only reads them: SCREENSHOT=1 rewrites them.
+const refreshShots = process.env.SCREENSHOT === "1";
 
 const VIEWPORTS = [
   { width: 390, height: 844, buildShot: "mobile-390x844-build.png", runShot: "mobile-390x844-run.png" },
@@ -68,6 +71,10 @@ const openBuild = async (page: Page, width: number, height: number) => {
   await page.waitForFunction(() => window.__piggies?.().mode === "build");
   await page.waitForFunction(() => window.__piggies?.().bench !== null);
   await page.evaluate(() => document.fonts.ready);
+};
+
+const capture = async (page: Page, file: string) => {
+  if (refreshShots) await page.screenshot({ path: `${shotDir}${file}` });
 };
 
 const inspectDock = (page: Page, selector: string, scrollers: string) =>
@@ -186,7 +193,7 @@ const inspectDock = (page: Page, selector: string, scrollers: string) =>
   );
 
 beforeAll(async () => {
-  mkdirSync(shotDir, { recursive: true });
+  if (refreshShots) mkdirSync(shotDir, { recursive: true });
 
   const build = Bun.spawnSync(["bun", "run", "build"], {
     cwd: root,
@@ -296,7 +303,7 @@ describe("build screen layout on phones", () => {
           );
         }
 
-        await page.screenshot({ path: `${shotDir}${buildShot}` });
+        await capture(page, buildShot);
 
         // A tap on a bench cell must place a part, proving the cell is usable.
         await page.mouse.click(grid.x + cell / 2, grid.y + cell / 2);
@@ -321,7 +328,7 @@ describe("build screen layout on phones", () => {
 
         if (runShot) {
           await page.waitForTimeout(250);
-          await page.screenshot({ path: `${shotDir}${runShot}` });
+          await capture(page, runShot);
         }
       } finally {
         await context.close();
@@ -348,7 +355,7 @@ describe("build screen layout on phones", () => {
       expect(await page.locator("#buildTip").isVisible()).toBe(true);
       expect(await page.locator("#partSheet").isVisible()).toBe(true);
 
-      await page.screenshot({ path: `${shotDir}mobile-desktop-1280x800.png` });
+      await capture(page, "mobile-desktop-1280x800.png");
     } finally {
       await context.close();
     }
