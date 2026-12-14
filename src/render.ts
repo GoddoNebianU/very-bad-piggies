@@ -23,6 +23,8 @@ import {
 export interface Insets {
   top: number;
   bottom: number;
+  /** Space taken by a dock that sits beside the bench instead of below it. */
+  right?: number;
 }
 
 export interface Camera {
@@ -1490,14 +1492,15 @@ function drawGrassTufts(
 }
 
 export function getBuildLayout(w: number, h: number, insets: Insets): BuildLayout {
-  const availW = Math.max(240, w - 26);
-  const availH = Math.max(220, h - insets.top - insets.bottom);
-  const cell = clamp(Math.min(availW / 9.4, availH / 8.4), 28, 64);
+  const right = insets.right ?? 0;
+  const availW = Math.max(160, w - right - 26);
+  const availH = Math.max(132, h - insets.top - insets.bottom);
+  const cell = clamp(Math.min(availW / 9.4, availH / 8.4), 14, 64);
   const pad = cell * 0.66;
   const header = cell * 0.52;
   const paperW = GRID_COLS * cell + pad * 2;
   const paperH = GRID_ROWS * cell + pad * 2 + header;
-  const paperX = (w - paperW) / 2;
+  const paperX = (w - right - paperW) / 2;
   const paperY = insets.top + Math.max(0, (availH - paperH) / 2);
   return {
     cell,

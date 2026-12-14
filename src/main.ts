@@ -310,7 +310,7 @@ let run: RunState | null = null;
 let camera = { x: 3, y: 1, zoom: 1, rot: 0 };
 let manualCameraUntil = 0;
 let dragging: { x: number; y: number } | null = null;
-let insets: Insets = { top: 150, bottom: 180 };
+let insets: Insets = { top: 150, bottom: 180, right: 0 };
 let viewport = { w: window.innerWidth, h: window.innerHeight };
 let buttonDrive = 0;
 let keyDrive = 0;
@@ -1170,11 +1170,14 @@ const syncModeDom = () => {
 const measureInsets = () => {
   const topHeight = topbar.getBoundingClientRect().height;
   const dock = mode === "build" ? buildDock : mode === "run" ? runDock : null;
-  const dockHeight = dock && !dock.hidden ? dock.getBoundingClientRect().height : 0;
+  const rect = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
+  const beside = rect !== null && rect.left > viewport.w / 2;
+  const dockHeight = rect && !beside ? rect.height : 0;
   document.documentElement.style.setProperty("--dock-height", `${Math.round(dockHeight)}px`);
   insets = {
     top: topHeight + (mode === "menu" ? 0 : 92),
-    bottom: dockHeight > 0 ? dockHeight + 14 : 0,
+    bottom: rect && !beside ? rect.height + 14 : 0,
+    right: rect && beside ? viewport.w - rect.left + 14 : 0,
   };
 };
 
@@ -2600,6 +2603,7 @@ declare global {
 window.__piggies = () => ({
   mode,
   level: level.id,
+  bench: mode === "build" ? getBuildLayout(viewport.w, viewport.h, insets) : null,
   levelIndex,
   world: worldOfLevel(level).id,
   chapter: chapterOfLevel(level).id,
