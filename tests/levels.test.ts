@@ -1,18 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { mountIssue } from "../src/build-rules";
 import {
+  CHAPTERS,
+  CHAPTER_LEVELS,
   GRID_COLS,
   GRID_ROWS,
   LEVELS,
   RECOMMENDED_PRESSES,
-  ZONES,
-  ZONE_LEVELS,
   isLevelUnlocked,
+  worldOfLevel,
   type Level,
 } from "../src/levels";
 import {
   isEngineKind,
+  isPropulsorKind,
   isStructureKind,
+  isThrusterKind,
   isWheelKind,
   wheelDriveRatio,
 } from "../src/parts";
@@ -38,6 +41,12 @@ const simulate = (level: Level) => {
     level.blueprint.map((part) => ({ ...part })),
     terrain,
     level.spawnX,
+    {
+      world: worldOfLevel(level),
+      hazards: level.hazards,
+      fuelPods: level.fuelPods,
+      program: level.program,
+    },
   );
   const collected = level.stars.map(() => false);
   const actions = RECOMMENDED_PRESSES[level.id] ?? [];
@@ -104,18 +113,22 @@ const blueprintErrors = (level: Level): string[] => {
   const driven = level.blueprint.some(
     (part) => isWheelKind(part.kind) && wheelDriveRatio(part.kind) > 0,
   );
-  if (!driven && !level.blueprint.some((part) => part.kind === "rocket")) {
-    errors.push("vehicle cannot move");
-  }
+  const propelled = level.blueprint.some(
+    (part) => isThrusterKind(part.kind) || isPropulsorKind(part.kind),
+  );
+  if (!driven && !propelled) errors.push("vehicle cannot move");
   return errors;
 };
 
 describe("campaign structure", () => {
-  test("three zones hold at least 20 levels", () => {
-    expect(ZONES.length).toBeGreaterThanOrEqual(3);
-    expect(LEVELS.length).toBeGreaterThanOrEqual(20);
-    for (const zone of ZONES) {
-      expect(ZONE_LEVELS(zone.id).length).toBeGreaterThanOrEqual(6);
+  test("six world chapters hold at least four levels each", () => {
+    expect(CHAPTERS.length).toBeGreaterThanOrEqual(6);
+    expect(LEVELS.length).toBeGreaterThanOrEqual(24);
+    const worlds = new Set(CHAPTERS.map((chapter) => chapter.world));
+    expect(worlds.size).toBeGreaterThanOrEqual(5);
+    for (const chapter of CHAPTERS) {
+      expect(CHAPTER_LEVELS(chapter.id).length).toBeGreaterThanOrEqual(4);
+      expect(worldOfLevel(CHAPTER_LEVELS(chapter.id)[0].level).id).toBe(chapter.world);
     }
   });
 
@@ -136,10 +149,10 @@ describe("campaign structure", () => {
   test("ids are unique and each zone teaches its own mechanics", () => {
     const ids = new Set(LEVELS.map((level) => level.id));
     expect(ids.size).toBe(LEVELS.length);
-    const focuses = ZONES.map(
-      (zone) => new Set(ZONE_LEVELS(zone.id).map(({ level }) => level.focus)),
+    const focuses = CHAPTERS.map(
+      (chapter) => new Set(CHAPTER_LEVELS(chapter.id).map(({ level }) => level.focus)),
     );
-    for (const zone of focuses) expect(zone.size).toBeGreaterThanOrEqual(4);
+    for (const chapter of focuses) expect(chapter.size).toBeGreaterThanOrEqual(3);
   });
 
   test("terrain, goals and star crates stay inside their course", () => {
@@ -171,6 +184,27 @@ describe("campaign structure", () => {
     }
   });
 
+  test("new parts, worlds, programs, hazards and groups appear in normal play", () => {
+    const inventoryKinds = new Set(LEVELS.flatMap((level) => Object.keys(level.inventory)));
+    for (const kind of [
+      "tankLiquid",
+      "jet",
+      "booster",
+      "missile",
+      "propeller",
+      "rotor",
+      "bioWing",
+      "bioProp",
+    ]) {
+      expect(inventoryKinds.has(kind)).toBe(true);
+    }
+    expect(LEVELS.some((level) => (level.program?.length ?? 0) > 0)).toBe(true);
+    expect(LEVELS.some((level) => (level.hazards?.length ?? 0) > 0)).toBe(true);
+    expect(LEVELS.some((level) => level.fuelPods?.length)).toBe(true);
+    expect(LEVELS.some((level) => level.blueprint.some((part) => part.group))).toBe(true);
+    expect(new Set(CHAPTERS.map((chapter) => chapter.world)).size).toBe(5);
+  });
+
   test("at least five levels depend on pig power, stacking or a spring link", () => {
     const advanced = LEVELS.filter((level) => {
       const power = analyzeBuild(level.blueprint);
@@ -179,9 +213,9 @@ describe("campaign structure", () => {
       return power.sourceKind === "pig" || engines >= 2 || spring;
     });
     expect(advanced.length).toBeGreaterThanOrEqual(5);
-    for (const zone of ZONES) {
-      const inZone = advanced.filter((level) => level.zone === zone.id);
-      expect(inZone.length).toBeGreaterThanOrEqual(1);
+    for (const chapter of CHAPTERS) {
+      const ids = new Set(CHAPTER_LEVELS(chapter.id).map(({ level }) => level.id));
+      expect(advanced.some((level) => ids.has(level.id))).toBe(true);
     }
   });
 });

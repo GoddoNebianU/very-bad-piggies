@@ -1,4 +1,5 @@
 import { BALLOON_ENVELOPE_MASS } from "./aero";
+import { BOOSTER_CAPACITY, LIQUID_TANK_CAPACITY, MISSILE_CAPACITY, type FuelType } from "./fuel";
 import {
   BLAST_BREAK_BALLAST,
   BLAST_BREAK_GLASS,
@@ -32,12 +33,23 @@ export type PartKind =
   | "tnt"
   | "spring"
   | "detacher"
-  | "rope";
+  | "rope"
+  | "tankLiquid"
+  | "jet"
+  | "booster"
+  | "missile"
+  | "propeller"
+  | "rotor"
+  | "bioWing"
+  | "bioProp";
 
 export type WheelKind = "wheel" | "wheelSmall" | "wheelPowered";
 export type DeviceKind = Exclude<PartKind, StructureKind | WheelKind>;
 export type EngineKind = "engineSmall" | "engine" | "engineBig";
-export type PartCategory = "structure" | "power" | "aero" | "gear";
+export type ThrusterKind = "rocket" | "jet" | "booster" | "missile";
+export type PropulsorKind = "propeller" | "rotor" | "bioProp";
+export type FuelTankKind = "tankLiquid" | "booster" | "missile";
+export type PartCategory = "structure" | "power" | "aero" | "bio" | "gear";
 
 export interface PartDef {
   kind: PartKind;
@@ -51,6 +63,7 @@ export interface PartDef {
   /** Free-running axle speed, rad/s. */
   freeSpeed?: number;
   vertical?: number;
+  /** Engine fan or propeller thrust at full throttle, N. */
   propThrust?: number;
   /** Wheel radius, m. */
   radius?: number;
@@ -67,6 +80,21 @@ export interface PartDef {
   weldBreak?: number;
   /** Radial blast impulse that destroys this part, N·s. */
   blastBreak?: number;
+  /** Consumable propellant carried by this part. */
+  fuelType?: FuelType;
+  fuelCapacity?: number;
+  /** Rated thrust for a rocket-family thruster, N. */
+  thrust?: number;
+  /** Full-throttle propellant mass flow, kg/s. */
+  burnRate?: number;
+  /** Mechanical power needed by a propeller/rotor to reach rated thrust, W. */
+  propRatedPower?: number;
+  /** Vertical rotor thrust at rated power, N. */
+  rotorThrust?: number;
+  /** Air-breathing bio propeller thrust without an engine, N. */
+  freeThrust?: number;
+  /** Which airfoil the renderer should draw. */
+  airfoil?: "wing" | "bio";
 }
 
 export const PART_ORDER: PartKind[] = [
@@ -89,14 +117,23 @@ export const PART_ORDER: PartKind[] = [
   "spring",
   "detacher",
   "rope",
+  "tankLiquid",
+  "jet",
+  "booster",
+  "missile",
+  "propeller",
+  "rotor",
+  "bioWing",
+  "bioProp",
 ];
 
-export const CATEGORY_ORDER: PartCategory[] = ["structure", "power", "aero", "gear"];
+export const CATEGORY_ORDER: PartCategory[] = ["structure", "power", "aero", "bio", "gear"];
 
 export const CATEGORY_LABEL: Record<PartCategory, StringKey> = {
   structure: "category.structure",
   power: "category.power",
   aero: "category.aero",
+  bio: "category.bio",
   gear: "category.gear",
 };
 
@@ -120,6 +157,14 @@ export const PART_CATEGORY: Record<PartKind, PartCategory> = {
   spring: "gear",
   detacher: "gear",
   rope: "gear",
+  tankLiquid: "power",
+  jet: "power",
+  booster: "power",
+  missile: "gear",
+  propeller: "aero",
+  rotor: "aero",
+  bioWing: "bio",
+  bioProp: "bio",
 };
 
 export const isStructureKind = (kind: PartKind): kind is StructureKind =>
@@ -134,6 +179,25 @@ export const isDeviceKind = (kind: PartKind): kind is DeviceKind =>
 export const isEngineKind = (kind: PartKind): kind is EngineKind =>
   kind === "engineSmall" || kind === "engine" || kind === "engineBig";
 
+export const isThrusterKind = (kind: PartKind): kind is ThrusterKind =>
+  kind === "rocket" || kind === "jet" || kind === "booster" || kind === "missile";
+
+export const isPropulsorKind = (kind: PartKind): kind is PropulsorKind =>
+  kind === "propeller" || kind === "rotor" || kind === "bioProp";
+
+export const isFuelTankKind = (kind: PartKind): kind is FuelTankKind =>
+  kind === "tankLiquid" || kind === "booster" || kind === "missile";
+
+export const isBioKind = (kind: PartKind): boolean => kind === "bioWing" || kind === "bioProp";
+
+/** Parts that clip to a frame edge or top and may face a direction. */
+export const isEdgeMountedKind = (kind: PartKind): kind is "rocket" | "tankLiquid" | "jet" | "booster" | "missile" =>
+  kind === "rocket" ||
+  kind === "tankLiquid" ||
+  kind === "jet" ||
+  kind === "booster" ||
+  kind === "missile";
+
 /** Whether a part can carry torque between neighbouring structural cells. */
 export const isPowerConductor = (kind: PartKind): boolean =>
   kind === "frame" || kind === "metal" || kind === "ballast" || kind === "spring";
@@ -147,8 +211,17 @@ export const wheelDriveRatio = (kind: WheelKind): number => PARTS[kind].driveRat
 export const wheelRollingResistance = (kind: WheelKind): number =>
   PARTS[kind].rollingResistance ?? 0.03;
 
-export const isTopMountedKind = (kind: PartKind): kind is "balloon" | "umbrella" | "wing" | "tail" =>
-  kind === "balloon" || kind === "umbrella" || kind === "wing" || kind === "tail";
+export const isTopMountedKind = (
+  kind: PartKind,
+): kind is "balloon" | "umbrella" | "wing" | "tail" | "propeller" | "rotor" | "bioWing" | "bioProp" =>
+  kind === "balloon" ||
+  kind === "umbrella" ||
+  kind === "wing" ||
+  kind === "tail" ||
+  kind === "propeller" ||
+  kind === "rotor" ||
+  kind === "bioWing" ||
+  kind === "bioProp";
 
 export const ROT_LABELS = ["0°", "90°", "180°", "270°"] as const;
 
@@ -352,6 +425,105 @@ export const PARTS: Record<PartKind, PartDef> = {
     weldBreak: 6,
     blastBreak: 6,
   },
+  tankLiquid: {
+    kind: "tankLiquid",
+    nameKey: "part.tankLiquid.name",
+    hintKey: "part.tankLiquid.hint",
+    mass: 0.35,
+    hx: 0.2,
+    hy: 0.28,
+    weldBreak: WELD_BREAK_METAL,
+    blastBreak: BLAST_BREAK_METAL,
+    fuelType: "liquid",
+    fuelCapacity: LIQUID_TANK_CAPACITY,
+  },
+  jet: {
+    kind: "jet",
+    nameKey: "part.jet.name",
+    hintKey: "part.jet.hint",
+    mass: 0.6,
+    hx: 0.15,
+    hy: 0.23,
+    weldBreak: WELD_BREAK_METAL,
+    blastBreak: BLAST_BREAK_METAL,
+    thrust: 44,
+    burnRate: 0.52,
+    fuelType: "liquid",
+  },
+  booster: {
+    kind: "booster",
+    nameKey: "part.booster.name",
+    hintKey: "part.booster.hint",
+    mass: 0.4,
+    hx: 0.15,
+    hy: 0.28,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 9,
+    thrust: 100,
+    burnRate: 0.85,
+    fuelType: "solid",
+    fuelCapacity: BOOSTER_CAPACITY,
+  },
+  missile: {
+    kind: "missile",
+    nameKey: "part.missile.name",
+    hintKey: "part.missile.hint",
+    mass: 0.55,
+    hx: 0.15,
+    hy: 0.3,
+    weldBreak: WELD_BREAK_METAL,
+    blastBreak: BLAST_BREAK_METAL,
+    thrust: 43,
+    burnRate: 0.45,
+    fuelType: "liquid",
+    fuelCapacity: MISSILE_CAPACITY,
+  },
+  propeller: {
+    kind: "propeller",
+    nameKey: "part.propeller.name",
+    hintKey: "part.propeller.hint",
+    mass: 0.35,
+    hx: 0.3,
+    hy: 0.1,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 7,
+    propRatedPower: 240,
+    propThrust: 36,
+  },
+  rotor: {
+    kind: "rotor",
+    nameKey: "part.rotor.name",
+    hintKey: "part.rotor.hint",
+    mass: 0.55,
+    hx: 0.32,
+    hy: 0.1,
+    weldBreak: WELD_BREAK_WOOD,
+    blastBreak: 8,
+    propRatedPower: 420,
+    rotorThrust: 92,
+  },
+  bioWing: {
+    kind: "bioWing",
+    nameKey: "part.bioWing.name",
+    hintKey: "part.bioWing.hint",
+    mass: 0.22,
+    hx: 0.3,
+    hy: 0.1,
+    weldBreak: 6,
+    blastBreak: 5,
+    airfoil: "bio",
+  },
+  bioProp: {
+    kind: "bioProp",
+    nameKey: "part.bioProp.name",
+    hintKey: "part.bioProp.hint",
+    mass: 0.28,
+    hx: 0.28,
+    hy: 0.1,
+    weldBreak: 6,
+    blastBreak: 5,
+    freeThrust: 15,
+  },
 };
 
 const ENGINE_ICON = (body: string, cylinder: string, extra = "") => `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
@@ -464,6 +636,53 @@ export const PART_ICONS: Record<PartKind, string> = {
     <path d="M8 10c6 0 4 20 10 20s4-20 10-20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>
     <path d="M6 10h4M30 10h4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
     <path d="M10 30c3-1 5-3 7-7" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/>
+  </svg>`,
+  tankLiquid: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <rect x="12" y="7" width="16" height="26" rx="7" fill="var(--steel, #9aa3a0)" stroke="currentColor" stroke-width="2.4"/>
+    <rect x="15" y="15" width="10" height="15" rx="4" fill="var(--moss-2)" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M17 11h6M20 4.5v3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M16 27c2-2 6-2 8 0" fill="none" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>`,
+  jet: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M7 16.5h16c5 0 8 1.8 10 3.5-2 1.7-5 3.5-10 3.5H7z" fill="var(--steel, #9aa3a0)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M7 16.5 3 13v14l4-3.5" fill="var(--moss-2)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="22" cy="20" r="2.2" fill="var(--ink)"/>
+    <path d="M31 20h6" stroke="var(--tomato)" stroke-width="2.4" stroke-linecap="round"/>
+  </svg>`,
+  booster: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <rect x="15" y="6" width="10" height="22" rx="5" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.3"/>
+    <path d="M15 12h10M15 17h10" stroke="currentColor" stroke-width="1.6" opacity=".55"/>
+    <path d="M17 28l3 7 3-7z" fill="var(--tomato)" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M13 23l-3 5M27 23l3 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="20" cy="9.5" r="2" fill="var(--moss-2)"/>
+  </svg>`,
+  missile: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M8 20c4-6 10-8 17-8 4 0 7 1 9 3-2 2-5 3-9 3-7 0-13 2-17 8z" fill="var(--paper-2)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M25 15.5c4 0 7 1 9 3-2 2-5 3-9 3z" fill="var(--tomato)" stroke="currentColor" stroke-width="2"/>
+    <path d="M12 20 7 14v12z" fill="var(--moss-2)" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M8 30h8M10 34h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".6"/>
+    <circle cx="26" cy="18.5" r="1.8" fill="var(--ink)"/>
+  </svg>`,
+  propeller: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <circle cx="20" cy="20" r="3" fill="var(--ink)"/>
+    <path d="M20 17c-5-8-2-12 1-10 3 2 2 7-1 10zm0 6c5 8 2 12-1 10-3-2-2-7 1-10zm3-3c8-5 12-2 10 1-2 3-7 2-10-1zm-6 0c-8 5-12 2-10-1 2-3 7-2 10 1z" fill="var(--paper-2)" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="20" cy="20" r="2" fill="var(--moss-2)"/>
+  </svg>`,
+  rotor: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M4 11h32" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M20 11v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+    <rect x="16" y="19" width="8" height="13" rx="3" fill="var(--moss-2)" stroke="currentColor" stroke-width="2"/>
+    <path d="M7 11c4-3 9-3 13 0M20 11c4-3 9-3 13 0" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".5"/>
+  </svg>`,
+  bioWing: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <path d="M4.5 25c6-5 15-9 31-10-2 4-7 7-13 9-7 2-13 2-18 1z" fill="var(--moss, #7fa63f)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M8 25c4-4 10-7 18-8.5M11 26c4-3 9-5 15-6" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".5"/>
+    <path d="M20 24v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+  </svg>`,
+  bioProp: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <circle cx="20" cy="21" r="2.8" fill="var(--tomato)"/>
+    <path d="M18 19c-6-6-10-5-9-1 1 4 6 5 9 1zm4 4c6 6 10 5 9 1-1-4-6-5-9-1zm1-5c6-6 5-10 1-9-4 1-5 6-1 9zm-4 4c-6 6-5 10-1 9 4-1 5-6 1-9z" fill="var(--moss)" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M20 30v6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
   </svg>`,
   tail: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
     <path d="M19.5 33V8.5c6.2 1.3 10.5 5.4 12.5 11.2-3.4-.4-6.2.2-8.4 1.8 2.1 2.2 3.2 5.2 3.2 8.8-2.6-2.5-5.5-3.7-8.7-3.7" fill="var(--moss)" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>

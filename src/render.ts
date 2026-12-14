@@ -1,7 +1,10 @@
 import { BALLOON_RADIUS } from "./aero";
+import { worldToScreen } from "./camera";
 import { t } from "./i18n";
 import type { Level, PlacedPart } from "./levels";
-import { GRID_COLS, GRID_ROWS } from "./levels";
+import { GRID_COLS, GRID_ROWS, worldOfLevel } from "./levels";
+import { groupHue } from "./groups";
+import { WORLDS } from "./worlds";
 import { CELL, Terrain, findSeat, type AeroTelemetry, type Vehicle } from "./physics";
 import { analyzeBuild } from "./power";
 import { placementIssue } from "./build-rules";
@@ -25,6 +28,8 @@ export interface Insets {
 export interface Camera {
   x: number;
   y: number;
+  zoom?: number;
+  rot?: number;
 }
 
 export interface WorldStar {
@@ -1054,6 +1059,280 @@ function drawRope(
   ctx.restore();
 }
 
+function drawTank(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const w = size * 0.5;
+  const h = size * 1.0;
+  ctx.save();
+  ctx.translate(x, y);
+  roundRect(ctx, -w / 2, -h / 2, w, h, w * 0.35);
+  ctx.fillStyle = C.steel;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, size * 0.045);
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  roundRect(ctx, -w * 0.32, -h * 0.34, w * 0.64, h * 0.62, w * 0.18);
+  ctx.fillStyle = C.moss2;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(246, 238, 219, 0.45)";
+  ctx.lineWidth = Math.max(1, size * 0.026);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.32, -h * 0.2);
+  ctx.lineTo(w * 0.32, -h * 0.2);
+  ctx.moveTo(-w * 0.32, h * 0.12);
+  ctx.lineTo(w * 0.32, h * 0.12);
+  ctx.strokeStyle = "rgba(44, 36, 27, 0.32)";
+  ctx.stroke();
+  roundRect(ctx, -w * 0.2, -h * 0.56, w * 0.4, h * 0.1, w * 0.05);
+  ctx.fillStyle = C.paper2;
+  ctx.fill();
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = Math.max(1, size * 0.03);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawJet(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, firing: boolean, time: number) {
+  const w = size * 0.82;
+  const h = size * 0.36;
+  ctx.save();
+  ctx.translate(x, y);
+  if (firing) {
+    const flame = size * (0.4 + Math.sin(time * 40) * 0.1);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, -h * 0.2);
+    ctx.lineTo(-w * 0.46 - flame, 0);
+    ctx.lineTo(-w * 0.46, h * 0.2);
+    ctx.closePath();
+    ctx.fillStyle = C.tomato;
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.46, -h * 0.24);
+  ctx.lineTo(w * 0.22, -h * 0.3);
+  ctx.quadraticCurveTo(w * 0.52, 0, w * 0.22, h * 0.3);
+  ctx.lineTo(-w * 0.46, h * 0.24);
+  ctx.closePath();
+  ctx.fillStyle = C.steel;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, size * 0.042);
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(w * 0.1, 0, h * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = C.ink;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBooster(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, firing: boolean, time: number) {
+  const w = size * 0.42;
+  const h = size * 0.92;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, -h * 0.36);
+  ctx.quadraticCurveTo(w * 0.62, -h * 0.1, w * 0.62, h * 0.34);
+  ctx.lineTo(-w * 0.62, h * 0.34);
+  ctx.quadraticCurveTo(-w * 0.62, -h * 0.1, -w * 0.5, -h * 0.36);
+  ctx.closePath();
+  ctx.fillStyle = C.paper2;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, size * 0.045);
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  ctx.fillStyle = C.tomato;
+  ctx.fillRect(-w * 0.5, -h * 0.16, w, h * 0.18);
+  ctx.fillStyle = C.moss2;
+  ctx.beginPath();
+  ctx.arc(0, -h * 0.42, w * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  if (firing) {
+    const flame = size * (0.5 + Math.sin(time * 38) * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.42, h * 0.34);
+    ctx.lineTo(0, h * 0.34 + flame);
+    ctx.lineTo(w * 0.42, h * 0.34);
+    ctx.closePath();
+    ctx.fillStyle = C.tomato;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.2, h * 0.34);
+    ctx.lineTo(0, h * 0.34 + flame * 0.55);
+    ctx.lineTo(w * 0.2, h * 0.34);
+    ctx.fillStyle = "#f3d58b";
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawMissile(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, firing: boolean, time: number) {
+  const w = size * 0.95;
+  const h = size * 0.38;
+  ctx.save();
+  ctx.translate(x, y);
+  if (firing) {
+    const flame = size * (0.55 + Math.sin(time * 45) * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.4, -h * 0.16);
+    ctx.lineTo(-w * 0.4 - flame, 0);
+    ctx.lineTo(-w * 0.4, h * 0.16);
+    ctx.closePath();
+    ctx.fillStyle = C.tomato;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.4, -h * 0.07);
+    ctx.lineTo(-w * 0.4 - flame * 0.45, 0);
+    ctx.lineTo(-w * 0.4, h * 0.07);
+    ctx.fillStyle = "#f3d58b";
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.4, -h * 0.28);
+  ctx.lineTo(w * 0.2, -h * 0.32);
+  ctx.quadraticCurveTo(w * 0.52, 0, w * 0.2, h * 0.32);
+  ctx.lineTo(-w * 0.4, h * 0.28);
+  ctx.closePath();
+  ctx.fillStyle = C.paper2;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, size * 0.04);
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(w * 0.2, -h * 0.32);
+  ctx.quadraticCurveTo(w * 0.52, 0, w * 0.2, h * 0.32);
+  ctx.closePath();
+  ctx.fillStyle = C.tomato;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.3, -h * 0.28);
+  ctx.lineTo(-w * 0.5, -h * 0.52);
+  ctx.lineTo(-w * 0.12, -h * 0.28);
+  ctx.moveTo(-w * 0.3, h * 0.28);
+  ctx.lineTo(-w * 0.5, h * 0.52);
+  ctx.lineTo(-w * 0.12, h * 0.28);
+  ctx.fillStyle = C.moss2;
+  ctx.strokeStyle = C.ink;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(w * 0.04, 0, h * 0.14, 0, Math.PI * 2);
+  ctx.fillStyle = C.ink;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPropeller(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  spin: number,
+  time: number,
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-spin * 0.2);
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.09, 0, Math.PI * 2);
+  ctx.fillStyle = C.ink;
+  ctx.fill();
+  for (let index = 0; index < 3; index++) {
+    ctx.save();
+    ctx.rotate((index * Math.PI * 2) / 3 + time * 0.4);
+    ctx.beginPath();
+    ctx.ellipse(size * 0.3, 0, size * 0.3, size * 0.09, 0.35, 0, Math.PI * 2);
+    ctx.fillStyle = index === 0 ? C.moss : C.paper2;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, size * 0.03);
+    ctx.strokeStyle = C.ink;
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawRotor(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, spin: number, time: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.rect(-size * 0.05, -size * 0.24, size * 0.1, size * 0.44);
+  ctx.fillStyle = C.ink;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(0, -size * 0.26, size * 0.5, size * 0.055, Math.sin(time * 2) * 0.05, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(246, 238, 219, 0.7)";
+  ctx.fill();
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = Math.max(1, size * 0.03);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.07, 0, Math.PI * 2);
+  ctx.fillStyle = C.moss2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  void spin;
+}
+
+function drawBioWing(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  const w = size * 1.04;
+  const h = size * 0.42;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.5, h * 0.12);
+  ctx.quadraticCurveTo(-w * 0.18, -h * 0.7, w * 0.5, -h * 0.18);
+  ctx.quadraticCurveTo(w * 0.24, h * 0.5, -w * 0.16, h * 0.42);
+  ctx.closePath();
+  ctx.fillStyle = C.moss;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.2, size * 0.035);
+  ctx.strokeStyle = C.ink;
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(44, 36, 27, 0.4)";
+  ctx.lineWidth = Math.max(1, size * 0.02);
+  for (let index = -1; index <= 1; index++) {
+    ctx.beginPath();
+    ctx.moveTo(w * 0.4, -h * 0.12);
+    ctx.quadraticCurveTo(w * 0.06, h * 0.02, -w * 0.3, h * (0.08 + index * 0.1));
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(w * 0.42, -h * 0.15, size * 0.05, 0, Math.PI * 2);
+  ctx.fillStyle = C.tomato;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBioProp(ctx: CanvasRenderingContext2D, x: number, y: number, size: number, time: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.09, 0, Math.PI * 2);
+  ctx.fillStyle = C.tomato;
+  ctx.fill();
+  ctx.strokeStyle = C.ink;
+  ctx.lineWidth = Math.max(1, size * 0.03);
+  ctx.stroke();
+  for (let index = 0; index < 4; index++) {
+    ctx.save();
+    ctx.rotate((index * Math.PI) / 2 + Math.sin(time * 6) * 0.12);
+    ctx.beginPath();
+    ctx.ellipse(size * 0.24, 0, size * 0.24, size * 0.13, 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = index % 2 === 0 ? C.moss : "#a9c96b";
+    ctx.fill();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = Math.max(1, size * 0.026);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawPart(
   ctx: CanvasRenderingContext2D,
   kind: PartKind,
@@ -1091,6 +1370,14 @@ function drawPart(
   else if (kind === "tnt") drawTnt(ctx, 0, 0, s);
   else if (kind === "spring") drawSpring(ctx, 0, 0, s);
   else if (kind === "detacher") drawDetacher(ctx, 0, 0, s);
+  else if (kind === "tankLiquid") drawTank(ctx, 0, 0, s);
+  else if (kind === "jet") drawJet(ctx, 0, 0, s, firing, time);
+  else if (kind === "booster") drawBooster(ctx, 0, 0, s, firing, time);
+  else if (kind === "missile") drawMissile(ctx, 0, 0, s, firing, time);
+  else if (kind === "propeller") drawPropeller(ctx, 0, 0, s, spin, time);
+  else if (kind === "rotor") drawRotor(ctx, 0, 0, s, spin, time);
+  else if (kind === "bioWing") drawBioWing(ctx, 0, 0, s);
+  else if (kind === "bioProp") drawBioProp(ctx, 0, 0, s, time);
   else if (kind === "rope") {
     // Ropes are drawn as links between anchors, not as a grid part.
   } else drawUmbrella(ctx, 0, 0, s);
@@ -1176,28 +1463,27 @@ function drawCake(ctx: CanvasRenderingContext2D, x: number, y: number, scale: nu
 function drawGrassTufts(
   ctx: CanvasRenderingContext2D,
   terrain: Terrain,
-  camera: Camera,
+  project: (wx: number, wy: number) => { x: number; y: number },
+  startWorld: number,
+  endWorld: number,
   w: number,
   zoom: number,
-  toScreenY: (worldY: number) => number,
-  centerX: number,
+  color: string,
 ) {
-  const startWorld = camera.x - (centerX / zoom) - 2;
-  const endWorld = camera.x + ((w - centerX) / zoom) + 2;
   ctx.save();
-  ctx.strokeStyle = C.moss2;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, zoom * 0.03);
   ctx.lineCap = "round";
-  for (let wx = Math.floor(startWorld); wx <= endWorld; wx += 1) {
-    if (hash(wx * 3.7) < 0.5) continue;
-    const sx = centerX + (wx - camera.x) * zoom;
-    const sy = toScreenY(terrain.height(wx));
-    const lean = (hash(wx * 9.1) - 0.5) * 4;
+  for (let worldX = Math.floor(startWorld); worldX <= endWorld; worldX += 1) {
+    if (hash(worldX * 3.7) < 0.5) continue;
+    const point = project(worldX, terrain.height(worldX));
+    if (point.x < -20 || point.x > w + 20) continue;
+    const lean = (hash(worldX * 9.1) - 0.5) * 4;
     ctx.beginPath();
-    ctx.moveTo(sx - 2, sy + 2);
-    ctx.lineTo(sx + lean, sy - 5 - hash(wx) * 4);
-    ctx.moveTo(sx + 2, sy + 2);
-    ctx.lineTo(sx + lean + 3, sy - 3 - hash(wx * 2) * 3);
+    ctx.moveTo(point.x - 2, point.y + 2);
+    ctx.lineTo(point.x + lean, point.y - 5 - hash(worldX) * 4);
+    ctx.moveTo(point.x + 2, point.y + 2);
+    ctx.lineTo(point.x + lean + 3, point.y - 3 - hash(worldX * 2) * 3);
     ctx.stroke();
   }
   ctx.restore();
@@ -1348,7 +1634,14 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
       (part) => isWheelKind(part.kind) && part.col === hoverCell.col && part.row === hoverCell.row,
     );
     const rocketHere = view.parts.find(
-      (part) => part.kind === "rocket" && part.col === hoverCell.col && part.row === hoverCell.row,
+      (part) =>
+        (part.kind === "rocket" ||
+          part.kind === "tankLiquid" ||
+          part.kind === "jet" ||
+          part.kind === "booster" ||
+          part.kind === "missile") &&
+        part.col === hoverCell.col &&
+        part.row === hoverCell.row,
     );
     const gearHere = view.parts.find(
       (part) =>
@@ -1384,7 +1677,17 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
     } else if (selected === "rope") {
       hoverValid = hasPart;
       hoverLabel = hasPart ? "" : t("render.ropeAnchor");
-    } else if (isWheelKind(selected) || selected === "rocket" || selected === "tnt" || selected === "spring" || selected === "detacher") {
+    } else if (
+      isWheelKind(selected) ||
+      selected === "rocket" ||
+      selected === "tankLiquid" ||
+      selected === "jet" ||
+      selected === "booster" ||
+      selected === "missile" ||
+      selected === "tnt" ||
+      selected === "spring" ||
+      selected === "detacher"
+    ) {
       const removable = wheelHere || rocketHere || gearHere || topHere;
       hoverValid = removable ? true : !hasPart && !issue(selected);
       hoverLabel = removable
@@ -1443,10 +1746,46 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
     const quarter = part.rot ?? 0;
     if (isEngineKind(part.kind)) {
       drawPart(ctx, part.kind, x, y, cell, 0, time, false, quarter, 0.5);
-    } else if (isTopMountedKind(part.kind) || part.kind === "rocket") {
-      drawPart(ctx, part.kind, x, y, cell, 0, time, false, quarter, 0.8);
+    } else if (
+      isTopMountedKind(part.kind) ||
+      part.kind === "rocket" ||
+      part.kind === "tankLiquid" ||
+      part.kind === "jet" ||
+      part.kind === "booster" ||
+      part.kind === "missile"
+    ) {
+      drawPart(
+        ctx,
+        part.kind,
+        x,
+        y,
+        cell,
+        0,
+        time,
+        false,
+        quarter,
+        part.kind === "missile" ? 1.15 : part.kind === "booster" ? 0.95 : 0.8,
+      );
     } else {
       drawPart(ctx, part.kind, x, y, cell, 0, time, false, quarter);
+    }
+    if (part.group) {
+      const badgeX = x - cell * 0.34;
+      const badgeY = y - cell * 0.34;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(badgeX, badgeY, Math.max(5, cell * 0.1), 0, Math.PI * 2);
+      ctx.fillStyle = `hsl(${groupHue(part.group)} 62% 46%)`;
+      ctx.fill();
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = C.paper;
+      ctx.font = `700 ${Math.max(7, cell * 0.12)}px Fredoka, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(part.group), badgeX, badgeY + cell * 0.005);
+      ctx.restore();
     }
   }
   const power = analyzeBuild(view.parts);
@@ -1482,8 +1821,26 @@ export function drawBuild(ctx: CanvasRenderingContext2D, w: number, h: number, v
     ctx.globalAlpha = 0.6;
     if (isEngineKind(view.selected)) {
       drawPart(ctx, view.selected, x, y, cell, 0, time, false, view.placementRot, 0.5);
-    } else if (isTopMountedKind(view.selected) || view.selected === "rocket") {
-      drawPart(ctx, view.selected, x, y, cell, 0, time, false, view.placementRot, 0.8);
+    } else if (
+      isTopMountedKind(view.selected) ||
+      view.selected === "rocket" ||
+      view.selected === "tankLiquid" ||
+      view.selected === "jet" ||
+      view.selected === "booster" ||
+      view.selected === "missile"
+    ) {
+      drawPart(
+        ctx,
+        view.selected,
+        x,
+        y,
+        cell,
+        0,
+        time,
+        false,
+        view.placementRot,
+        view.selected === "missile" ? 1.15 : view.selected === "booster" ? 0.95 : 0.8,
+      );
     } else if (view.selected === "rope") {
       // The second click is the anchor; no ghost for a link part.
     } else {
@@ -1617,14 +1974,147 @@ export function drawMenuScene(ctx: CanvasRenderingContext2D, w: number, h: numbe
 
 }
 
-function toScreenFactory(w: number, zoom: number, camera: Camera, groundY: number) {
+function worldProjector(w: number, h: number, zoom: number, camera: Camera, groundY: number) {
+  const cam = { x: camera.x, y: camera.y, zoom, rot: camera.rot ?? 0 };
+  const view = { w, h, originX: w / 2, originY: groundY };
   return {
-    x: (worldX: number) => w / 2 + (worldX - camera.x) * zoom,
-    y: (worldY: number) => groundY - (worldY - camera.y) * zoom,
-    zoom,
-    camera,
-    w,
+    cam,
+    project: (worldX: number, worldY: number) => worldToScreen(cam, view, worldX, worldY),
   };
+}
+
+function drawWorldRect(
+  ctx: CanvasRenderingContext2D,
+  project: (wx: number, wy: number) => { x: number; y: number },
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fill: string,
+) {
+  const corners = [
+    project(x - width / 2, y),
+    project(x + width / 2, y),
+    project(x + width / 2, y + height),
+    project(x - width / 2, y + height),
+  ];
+  ctx.beginPath();
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (let index = 1; index < corners.length; index++) ctx.lineTo(corners[index].x, corners[index].y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawHazards(
+  ctx: CanvasRenderingContext2D,
+  vehicle: Vehicle,
+  project: (wx: number, wy: number) => { x: number; y: number },
+  zoom: number,
+  time: number,
+) {
+  for (const [index, hazard] of vehicle.scene.hazards.entries()) {
+    const y = hazard.y ?? 0;
+    if (hazard.kind === "lava") {
+      drawWorldRect(ctx, project, hazard.x, y, hazard.w, hazard.h, "rgba(224, 86, 42, 0.72)");
+      drawWorldRect(ctx, project, hazard.x, y + hazard.h * 0.45, hazard.w * 0.86, hazard.h * 0.25, "rgba(255, 196, 92, 0.6)");
+      for (let index = 0; index < 5; index++) {
+        const point = project(hazard.x + (hash(index * 3.1) - 0.5) * hazard.w * 0.7, y + hazard.h * 0.7);
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, zoom * (0.03 + hash(index) * 0.03), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 225, 140, 0.7)";
+        ctx.fill();
+      }
+    } else if (hazard.kind === "water") {
+      drawWorldRect(ctx, project, hazard.x, y, hazard.w, hazard.h, "rgba(74, 139, 190, 0.5)");
+      const wave = project(hazard.x, y + hazard.h);
+      ctx.beginPath();
+      ctx.ellipse(wave.x, wave.y, zoom * hazard.w * 0.3, zoom * 0.06, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(180, 224, 255, 0.6)";
+      ctx.fill();
+    } else if (hazard.kind === "gas") {
+      for (let index = 0; index < 7; index++) {
+        const point = project(
+          hazard.x + (hash(index * 5.7) - 0.5) * hazard.w * 0.8,
+          y + hash(index * 2.3) * hazard.h,
+        );
+        ctx.beginPath();
+        ctx.arc(point.x, point.y + Math.sin(time + index) * 4, zoom * (0.08 + hash(index) * 0.1), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(160, 210, 120, 0.16)";
+        ctx.fill();
+      }
+    } else if (hazard.kind === "wind") {
+      for (let index = 0; index < 8; index++) {
+        const point = project(
+          hazard.x + (hash(index * 4.9) - 0.5) * hazard.w,
+          y + hash(index * 8.1) * hazard.h,
+        );
+        ctx.beginPath();
+        ctx.moveTo(point.x - zoom * 0.3, point.y);
+        ctx.quadraticCurveTo(point.x, point.y - 4, point.x + zoom * 0.3, point.y);
+        ctx.strokeStyle = "rgba(246, 238, 219, 0.28)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    } else if (hazard.kind === "volcano") {
+      const tip = project(hazard.x, y + hazard.h);
+      const left = project(hazard.x - hazard.w / 2, y);
+      const right = project(hazard.x + hazard.w / 2, y);
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.closePath();
+      ctx.fillStyle = "#4a2a22";
+      ctx.fill();
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(tip.x, tip.y, zoom * 0.12, zoom * 0.05, 0, 0, Math.PI * 2);
+      ctx.fillStyle = vehicle.scene.triggered.has(index) ? "#ffcf6a" : "#8a3b28";
+      ctx.fill();
+      if (vehicle.scene.triggered.has(index)) {
+        for (let puff = 0; puff < 10; puff++) {
+          const drift = ((time * 0.7 + puff * 0.37) % 1);
+          const point = project(hazard.x + (hash(puff) - 0.5) * 2.4, y + hazard.h + drift * 5);
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, zoom * (0.14 + drift * 0.18), 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(180, 70, 40, ${0.45 * (1 - drift)})`;
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
+
+function drawFuelPods(
+  ctx: CanvasRenderingContext2D,
+  vehicle: Vehicle,
+  project: (wx: number, wy: number) => { x: number; y: number },
+  zoom: number,
+) {
+  for (const pod of vehicle.scene.pods) {
+    if (pod.solid <= 0 && pod.liquid <= 0) continue;
+    const point = project(pod.x, (pod.y ?? 0) + 0.45);
+    ctx.save();
+    ctx.translate(point.x, point.y);
+    ctx.beginPath();
+    ctx.roundRect(-zoom * 0.18, -zoom * 0.26, zoom * 0.36, zoom * 0.52, zoom * 0.07);
+    ctx.fillStyle = C.steel;
+    ctx.fill();
+    ctx.strokeStyle = C.ink;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = pod.liquid > 0 ? C.moss2 : C.tomato;
+    ctx.fillRect(-zoom * 0.12, -zoom * 0.1, zoom * 0.24, zoom * 0.24);
+    ctx.fillStyle = C.paper;
+    ctx.font = `700 ${Math.max(7, zoom * 0.11)}px Fredoka, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("FUEL", 0, -zoom * 0.17);
+    ctx.restore();
+  }
 }
 
 export function drawWorld(
@@ -1637,20 +2127,21 @@ export function drawWorld(
   const { terrain, vehicle, camera, level } = view;
   const animTime = view.reduced ? 0 : view.time;
   const availH = Math.max(240, h - insets.top - insets.bottom);
-  const zoom =
+  const baseZoom =
     w < 640
       ? clamp(Math.min(w / 8, availH / 6.8), 32, 60)
       : clamp(Math.min(w / 17, availH / 7.4), 34, 72);
+  const zoom = baseZoom * (camera.zoom ?? 1);
   const groundScreenY = insets.top + availH * 0.69;
-  const centerX = w / 2;
-  const screen = toScreenFactory(w, zoom, camera, groundScreenY);
-  const sx = screen.x;
-  const sy = screen.y;
+  const world = worldOfLevel(level);
+  const palette = WORLDS[world.id];
+  const cameraZoom = zoom;
+  const { cam, project } = worldProjector(w, h, cameraZoom, camera, groundScreenY);
 
   const sky = ctx.createLinearGradient(0, insets.top, 0, groundScreenY + 80);
-  sky.addColorStop(0, C.skyTop);
-  sky.addColorStop(0.62, C.skyMid);
-  sky.addColorStop(1, "#f2e7cf");
+  sky.addColorStop(0, palette.skyTop);
+  sky.addColorStop(0.62, palette.skyMid);
+  sky.addColorStop(1, palette.skyLow);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, h);
 
@@ -1658,11 +2149,11 @@ export function drawWorld(
   const sunY = insets.top + Math.min(120, availH * 0.18);
   ctx.beginPath();
   ctx.arc(sunX, sunY, Math.min(52, w * 0.055), 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(243, 213, 139, 0.55)";
+  ctx.fillStyle = palette.sun;
   ctx.fill();
 
   const cloudShift = view.reduced ? 0 : view.time * 4;
-  ctx.fillStyle = "rgba(252, 247, 235, 0.7)";
+  ctx.fillStyle = palette.haze;
   for (let i = 0; i < 4; i++) {
     const cloudX = ((i * 0.31 + 0.1) * w - (camera.x * 4) % (w + 280) + cloudShift) % (w + 280) - 140;
     const cloudY = insets.top + 30 + (i % 2) * 46;
@@ -1687,7 +2178,7 @@ export function drawWorld(
   ctx.lineTo(w, h);
   ctx.lineTo(0, h);
   ctx.closePath();
-  ctx.fillStyle = C.hillsFar;
+  ctx.fillStyle = palette.hillsFar;
   ctx.fill();
 
   const nearOffset = -camera.x * zoom * 0.26;
@@ -1704,113 +2195,144 @@ export function drawWorld(
   ctx.lineTo(w, h);
   ctx.lineTo(0, h);
   ctx.closePath();
-  ctx.fillStyle = C.hillsNear;
+  ctx.fillStyle = palette.hillsNear;
   ctx.fill();
 
-  for (let i = 0; i < 8; i++) {
-    const treeWorld = level.spawnX - 6 + i * 8.4 + hash(i * 2.7) * 3;
-    const bx = sx(treeWorld);
-    if (bx < -70 || bx > w + 70) continue;
-    const by = sy(terrain.height(treeWorld));
-    const trunkH = zoom * (0.5 + hash(i * 4.1) * 0.25);
-    const crown = zoom * (0.26 + hash(i * 7.3) * 0.12);
-    ctx.fillStyle = "rgba(156, 104, 47, 0.65)";
-    ctx.fillRect(bx - zoom * 0.035, by - trunkH, zoom * 0.07, trunkH);
-    ctx.fillStyle = "rgba(123, 156, 84, 0.8)";
-    ctx.beginPath();
-    ctx.arc(bx, by - trunkH - crown * 0.5, crown, 0, Math.PI * 2);
-    ctx.arc(bx - crown * 0.65, by - trunkH - crown * 0.15, crown * 0.66, 0, Math.PI * 2);
-    ctx.arc(bx + crown * 0.62, by - trunkH - crown * 0.2, crown * 0.6, 0, Math.PI * 2);
-    ctx.fill();
+  const treeWorld = world.id === "earth" || world.id === "heaven";
+  for (let i = 0; i < 10; i++) {
+    const featureWorld = level.spawnX - 6 + i * 7.4 + hash(i * 2.7) * 3;
+    const point = project(featureWorld, terrain.height(featureWorld));
+    if (point.x < -70 || point.x > w + 70) continue;
+    if (treeWorld) {
+      const trunkH = cameraZoom * (0.5 + hash(i * 4.1) * 0.25);
+      const crown = cameraZoom * (0.26 + hash(i * 7.3) * 0.12);
+      ctx.fillStyle = "rgba(156, 104, 47, 0.65)";
+      ctx.fillRect(point.x - cameraZoom * 0.035, point.y - trunkH, cameraZoom * 0.07, trunkH);
+      ctx.fillStyle = palette.grass;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y - trunkH - crown * 0.5, crown, 0, Math.PI * 2);
+      ctx.arc(point.x - crown * 0.65, point.y - trunkH - crown * 0.15, crown * 0.66, 0, Math.PI * 2);
+      ctx.arc(point.x + crown * 0.62, point.y - trunkH - crown * 0.2, crown * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const height = cameraZoom * (0.3 + hash(i * 4.1) * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(point.x - cameraZoom * 0.18, point.y);
+      ctx.lineTo(point.x, point.y - height);
+      ctx.lineTo(point.x + cameraZoom * 0.18, point.y);
+      ctx.closePath();
+      ctx.fillStyle = palette.hillsNear;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(44, 36, 27, 0.35)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
   }
 
   const points: Array<[number, number]> = [];
-  for (let px = -20; px <= w + 20; px += 12) {
-    const wx = camera.x + (px - centerX) / zoom;
-    points.push([px, sy(terrain.height(wx))]);
+  for (let wx = Math.floor(camera.x - 90); wx <= camera.x + 90; wx += 2) {
+    const point = project(wx, terrain.height(wx));
+    points.push([point.x, point.y]);
   }
   ctx.beginPath();
-  ctx.moveTo(-20, h + 20);
+  ctx.moveTo(points[0][0], h + 500);
   for (const [px, py] of points) ctx.lineTo(px, py);
-  ctx.lineTo(w + 20, h + 20);
+  ctx.lineTo(points[points.length - 1][0], h + 500);
   ctx.closePath();
   const dirt = ctx.createLinearGradient(0, groundScreenY, 0, h);
-  dirt.addColorStop(0, C.dirt);
-  dirt.addColorStop(1, C.dirtDeep);
+  dirt.addColorStop(0, palette.ground);
+  dirt.addColorStop(1, palette.groundDeep);
   ctx.fillStyle = dirt;
   ctx.fill();
 
   ctx.beginPath();
   ctx.moveTo(points[0][0], points[0][1]);
   for (const [px, py] of points) ctx.lineTo(px, py);
-  ctx.strokeStyle = C.moss2;
-  ctx.lineWidth = Math.max(10, zoom * 0.28);
+  ctx.strokeStyle = palette.grassDark;
+  ctx.lineWidth = Math.max(10, cameraZoom * 0.28);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.stroke();
-  ctx.strokeStyle = C.moss;
-  ctx.lineWidth = Math.max(5, zoom * 0.14);
+  ctx.strokeStyle = palette.grass;
+  ctx.lineWidth = Math.max(5, cameraZoom * 0.14);
   ctx.stroke();
 
   for (let i = 0; i < 12; i++) {
     const wx = Math.floor(camera.x) - 6 + i * 5 + hash(i * 7.1) * 3;
-    const stoneX = sx(wx);
-    if (stoneX < -20 || stoneX > w + 20) continue;
-    const stoneY = sy(terrain.height(wx)) + 28 + hash(i * 3.3) * 90;
+    const point = project(wx, terrain.height(wx) - 0.6 - hash(i * 3.3) * 1.2);
+    if (point.x < -20 || point.x > w + 20) continue;
     ctx.beginPath();
-    ctx.ellipse(stoneX, stoneY, 6 + hash(i) * 8, 3 + hash(i * 2) * 3, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(point.x, point.y, 6 + hash(i) * 8, 3 + hash(i * 2) * 3, -0.2, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(44, 36, 27, 0.12)";
     ctx.fill();
   }
 
-  drawGrassTufts(ctx, terrain, camera, w, zoom, (worldY) => sy(worldY), centerX);
+  drawGrassTufts(
+    ctx,
+    terrain,
+    project,
+    camera.x - 60,
+    camera.x + 60,
+    w,
+    cameraZoom,
+    palette.grassDark,
+  );
+  drawHazards(ctx, vehicle, project, cameraZoom, animTime);
+  drawFuelPods(ctx, vehicle, project, cameraZoom);
 
-  const goalScreenX = sx(level.goalX);
-  const goalScreenY = sy(terrain.height(level.goalX));
-  if (goalScreenX > -200 && goalScreenX < w + 200) {
-    drawCake(ctx, goalScreenX, goalScreenY, zoom * 0.92, animTime);
+  const goalPoint = project(level.goalX, terrain.height(level.goalX));
+  if (goalPoint.x > -200 && goalPoint.x < w + 200) {
+    drawCake(ctx, goalPoint.x, goalPoint.y, cameraZoom * 0.92, animTime);
   }
 
   for (const star of view.stars) {
     if (star.collected) continue;
-    const starX = sx(star.x);
-    if (starX < -40 || starX > w + 40) continue;
-    const bob = view.reduced ? 0 : Math.sin(view.time * 2.8 + star.x) * zoom * 0.06;
-    drawStarShape(ctx, starX, sy(star.y) - zoom * 0.3 + bob, zoom * 0.27, animTime * 0.7, true);
+    const starPoint = project(star.x, star.y);
+    if (starPoint.x < -40 || starPoint.x > w + 40) continue;
+    const bob = view.reduced ? 0 : Math.sin(view.time * 2.8 + star.x) * cameraZoom * 0.06;
+    drawStarShape(
+      ctx,
+      starPoint.x,
+      starPoint.y - cameraZoom * 0.3 + bob,
+      cameraZoom * 0.27,
+      animTime * 0.7,
+      true,
+    );
   }
 
   const groundHere = terrain.height(vehicle.x);
   const heightAbove = Math.max(0, vehicle.y - groundHere);
   const shadowAlpha = clamp(0.22 - heightAbove * 0.035, 0.03, 0.2);
-  const shadowY = sy(groundHere) + zoom * 0.03;
-  drawShadow(ctx, sx(vehicle.x), shadowY, zoom * 0.85, shadowAlpha);
+  const shadowPoint = project(vehicle.x, groundHere);
+  drawShadow(ctx, shadowPoint.x, shadowPoint.y + cameraZoom * 0.03, cameraZoom * 0.85, shadowAlpha);
 
   for (const particle of view.particles) {
     if (particle.kind === "confetti") continue;
-    const px = sx(particle.x);
-    const py = sy(particle.y);
-    if (px < -30 || px > w + 30) continue;
+    const point = project(particle.x, particle.y);
+    if (point.x < -30 || point.x > w + 30) continue;
     const alpha = clamp(particle.life / particle.maxLife, 0, 1);
     ctx.beginPath();
     if (particle.kind === "smoke") {
-      ctx.arc(px, py, particle.size * (1.6 - alpha * 0.6) * zoom, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, particle.size * (1.6 - alpha * 0.6) * cameraZoom, 0, Math.PI * 2);
     } else {
-      ctx.arc(px, py, particle.size * zoom, 0, Math.PI * 2);
+      ctx.arc(point.x, point.y, particle.size * cameraZoom, 0, Math.PI * 2);
     }
     ctx.fillStyle = particle.color.replace("ALPHA", alpha.toFixed(2));
     ctx.fill();
   }
 
+  const vehiclePoint = project(vehicle.x, vehicle.y);
   ctx.save();
-  ctx.translate(sx(vehicle.x), sy(vehicle.y));
+  ctx.translate(vehiclePoint.x, vehiclePoint.y);
+  ctx.rotate(-cam.rot);
   ctx.rotate(-vehicle.angle);
-  const cellPx = CELL * zoom;
+  const cellPx = CELL * cameraZoom;
   const ordered = [...vehicle.parts].sort((a, b) => {
     const rank = (kind: PartKind) =>
       isStructureKind(kind) ? 0 : isEngineKind(kind) ? 1 : isWheelKind(kind) ? 2 : 3;
     return rank(a.kind) - rank(b.kind);
   });
-  const firing = view.rocketOn && !view.won;
+  const firing = (view.rocketOn || vehicle.programThrust > 0) && !view.won;
   const cosBody = Math.cos(vehicle.angle);
   const sinBody = Math.sin(vehicle.angle);
   const bodyLocal = (body: { getPosition(): { x: number; y: number } }) => {
@@ -1855,8 +2377,26 @@ export function drawWorld(
     if (extraAngle) ctx.rotate(-extraAngle);
     if (isEngineKind(part.kind)) {
       drawPart(ctx, part.kind, 0, 0, cellPx, 0, animTime, firing, part.quarter, 0.5);
-    } else if (isTopMountedKind(part.kind) || part.kind === "rocket") {
-      drawPart(ctx, part.kind, 0, 0, cellPx, 0, animTime, firing, part.quarter, 0.8);
+    } else if (
+      isTopMountedKind(part.kind) ||
+      part.kind === "rocket" ||
+      part.kind === "tankLiquid" ||
+      part.kind === "jet" ||
+      part.kind === "booster" ||
+      part.kind === "missile"
+    ) {
+      drawPart(
+        ctx,
+        part.kind,
+        0,
+        0,
+        cellPx,
+        0,
+        animTime,
+        firing,
+        part.quarter,
+        part.kind === "missile" ? 1.15 : part.kind === "booster" ? 0.95 : 0.8,
+      );
     } else {
       drawPart(ctx, part.kind, 0, 0, cellPx, part.spin, animTime, firing, part.quarter);
     }
@@ -1907,15 +2447,19 @@ export function drawWorld(
 
   for (const particle of view.particles) {
     if (particle.kind !== "confetti") continue;
-    const px = sx(particle.x);
-    const py = sy(particle.y);
-    if (px < -30 || px > w + 30) continue;
+    const point = project(particle.x, particle.y);
+    if (point.x < -30 || point.x > w + 30) continue;
     const alpha = clamp(particle.life / particle.maxLife, 0, 1);
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(point.x, point.y);
     ctx.rotate(particle.angle);
     ctx.fillStyle = particle.color.replace("ALPHA", alpha.toFixed(2));
-    ctx.fillRect(-particle.size * zoom * 0.5, -particle.size * zoom * 0.28, particle.size * zoom, particle.size * zoom * 0.56);
+    ctx.fillRect(
+      -particle.size * cameraZoom * 0.5,
+      -particle.size * cameraZoom * 0.28,
+      particle.size * cameraZoom,
+      particle.size * cameraZoom * 0.56,
+    );
     ctx.restore();
   }
 

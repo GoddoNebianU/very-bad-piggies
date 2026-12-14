@@ -1,5 +1,8 @@
 import type { StringKey } from "./i18n";
 import { isDeviceKind, isStructureKind, PART_ORDER, type PartKind } from "./parts";
+import type { ProgramStep } from "./program";
+import type { FuelPodSpec, HazardSpec } from "./scene";
+import { worldById, type WorldId, type WorldRules } from "./worlds";
 
 export interface PlacedPart {
   kind: PartKind;
@@ -7,6 +10,8 @@ export interface PlacedPart {
   row: number;
   /** quarter turns, clockwise in screen space: 0, 1, 2, 3 */
   rot?: number;
+  /** Control group, 1..6. */
+  group?: number;
   /** Rope only: the second anchor cell. */
   linkCol?: number;
   linkRow?: number;
@@ -18,7 +23,13 @@ export interface StarSpec {
   h?: number;
 }
 
-export type ZoneId = "mud-flats" | "rust-gully" | "cloud-steps";
+export type ChapterId =
+  | "earthworks"
+  | "ironworks"
+  | "moonbase"
+  | "mars-outpost"
+  | "heavens-gate"
+  | "inferno";
 
 export type Focus =
   | "pig"
@@ -33,6 +44,12 @@ export type Focus =
   | "wing"
   | "umbrella"
   | "rocket"
+  | "fuel"
+  | "program"
+  | "aero"
+  | "groups"
+  | "hazards"
+  | "bio"
   | "mix";
 
 export type GoalKind = "finish" | "crates" | "time" | "mass" | "parts";
@@ -44,16 +61,17 @@ export interface StarGoal {
   value?: number;
 }
 
-export interface Zone {
-  id: ZoneId;
+export interface Chapter {
+  id: ChapterId;
+  world: WorldId;
   nameKey: StringKey;
   blurbKey: StringKey;
   badgeKey: StringKey;
+  levelIds: string[];
 }
 
 export interface Level {
   id: string;
-  zone: ZoneId;
   focus: Focus;
   nameKey: StringKey;
   blurbKey: StringKey;
@@ -66,31 +84,77 @@ export interface Level {
   stars: StarSpec[];
   goals: StarGoal[];
   blueprint: PlacedPart[];
+  /** Hazards placed independently of the terrain. */
+  hazards?: HazardSpec[];
+  /** Fuel depots that refill attached tanks once. */
+  fuelPods?: FuelPodSpec[];
+  /** Default flight program for missile and booster levels. */
+  program?: ProgramStep[];
 }
 
 export const GRID_COLS = 8;
 export const GRID_ROWS = 6;
 
-export const ZONES: Zone[] = [
+export const CHAPTERS: Chapter[] = [
   {
-    id: "mud-flats",
-    nameKey: "zone.mud-flats.name",
-    blurbKey: "zone.mud-flats.blurb",
-    badgeKey: "zone.mud-flats.badge",
+    id: "earthworks",
+    world: "earth",
+    nameKey: "chapter.earthworks.name",
+    blurbKey: "chapter.earthworks.blurb",
+    badgeKey: "chapter.earthworks.badge",
+    levelIds: ["push-off", "engine-drop", "powered-pair", "idler-run"],
   },
   {
-    id: "rust-gully",
-    nameKey: "zone.rust-gully.name",
-    blurbKey: "zone.rust-gully.blurb",
-    badgeKey: "zone.rust-gully.badge",
+    id: "ironworks",
+    world: "earth",
+    nameKey: "chapter.ironworks.name",
+    blurbKey: "chapter.ironworks.blurb",
+    badgeKey: "chapter.ironworks.badge",
+    levelIds: ["twin-torque", "glass-ceiling", "spring-link", "mud-flat-finale"],
   },
   {
-    id: "cloud-steps",
-    nameKey: "zone.cloud-steps.name",
-    blurbKey: "zone.cloud-steps.blurb",
-    badgeKey: "zone.cloud-steps.badge",
+    id: "moonbase",
+    world: "moon",
+    nameKey: "chapter.moonbase.name",
+    blurbKey: "chapter.moonbase.blurb",
+    badgeKey: "chapter.moonbase.badge",
+    levelIds: ["ballast-climb", "metal-ridge", "detacher-drop", "tnt-tunnel"],
+  },
+  {
+    id: "mars-outpost",
+    world: "mars",
+    nameKey: "chapter.mars-outpost.name",
+    blurbKey: "chapter.mars-outpost.blurb",
+    badgeKey: "chapter.mars-outpost.badge",
+    levelIds: ["spring-launch", "gear-train", "weight-limit", "rust-finale"],
+  },
+  {
+    id: "heavens-gate",
+    world: "heaven",
+    nameKey: "chapter.heavens-gate.name",
+    blurbKey: "chapter.heavens-gate.blurb",
+    badgeKey: "chapter.heavens-gate.badge",
+    levelIds: ["balloon-lift", "wing-note", "pig-glide", "rocket-hop"],
+  },
+  {
+    id: "inferno",
+    world: "hell",
+    nameKey: "chapter.inferno.name",
+    blurbKey: "chapter.inferno.blurb",
+    badgeKey: "chapter.inferno.badge",
+    levelIds: ["cloud-stairs", "sky-route", "umbrella-drop", "sky-finale"],
   },
 ];
+
+const CHAPTER_OF_LEVEL = new Map<string, Chapter>(
+  CHAPTERS.flatMap((chapter) => chapter.levelIds.map((id) => [id, chapter] as const)),
+);
+
+export const chapterOfLevel = (level: Level): Chapter =>
+  CHAPTER_OF_LEVEL.get(level.id) ?? CHAPTERS[0];
+
+export const worldOfLevel = (level: Level): WorldRules =>
+  worldById(chapterOfLevel(level).world);
 
 export const FOCUS_KEYS: Record<Focus, StringKey> = {
   pig: "focus.pig",
@@ -105,6 +169,12 @@ export const FOCUS_KEYS: Record<Focus, StringKey> = {
   wing: "focus.wing",
   umbrella: "focus.umbrella",
   rocket: "focus.rocket",
+  fuel: "focus.fuel",
+  program: "focus.program",
+  aero: "focus.aero",
+  groups: "focus.groups",
+  hazards: "focus.hazards",
+  bio: "focus.bio",
   mix: "focus.mix",
 };
 
@@ -115,10 +185,9 @@ const goals = (time: number, third?: StarGoal): StarGoal[] => [
 ];
 
 export const LEVELS: Level[] = [
-  // ---------- Zone 1 · Mud Flats ----------
+  // ---------- Chapter 1 · Earthworks ----------
   {
     id: "push-off",
-    zone: "mud-flats",
     focus: "pig",
     nameKey: "level.push-off.name",
     blurbKey: "level.push-off.blurb",
@@ -154,7 +223,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "engine-drop",
-    zone: "mud-flats",
     focus: "engine",
     nameKey: "level.engine-drop.name",
     blurbKey: "level.engine-drop.blurb",
@@ -192,7 +260,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "powered-pair",
-    zone: "mud-flats",
     focus: "power",
     nameKey: "level.powered-pair.name",
     blurbKey: "level.powered-pair.blurb",
@@ -231,7 +298,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "idler-run",
-    zone: "mud-flats",
     focus: "power",
     nameKey: "level.idler-run.name",
     blurbKey: "level.idler-run.blurb",
@@ -270,7 +336,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "twin-torque",
-    zone: "mud-flats",
     focus: "power",
     nameKey: "level.twin-torque.name",
     blurbKey: "level.twin-torque.blurb",
@@ -311,7 +376,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "glass-ceiling",
-    zone: "mud-flats",
     focus: "routing",
     nameKey: "level.glass-ceiling.name",
     blurbKey: "level.glass-ceiling.blurb",
@@ -352,7 +416,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "spring-link",
-    zone: "mud-flats",
     focus: "spring",
     nameKey: "level.spring-link.name",
     blurbKey: "level.spring-link.blurb",
@@ -392,7 +455,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "mud-flat-finale",
-    zone: "mud-flats",
     focus: "mix",
     nameKey: "level.mud-flat-finale.name",
     blurbKey: "level.mud-flat-finale.blurb",
@@ -443,18 +505,17 @@ export const LEVELS: Level[] = [
     ],
   },
 
-  // ---------- Zone 2 · Rust Gully ----------
+  // ---------- Chapter 2 · Ironworks ----------
   {
     id: "ballast-climb",
-    zone: "rust-gully",
     focus: "ballast",
     nameKey: "level.ballast-climb.name",
     blurbKey: "level.ballast-climb.blurb",
     hintKey: "level.ballast-climb.hint",
-    tutorial: ["tutorial.ballast", "tutorial.engine"],
+    tutorial: ["tutorial.booster", "tutorial.ballast"],
     goalX: 54,
     spawnX: 1.4,
-    inventory: { frame: 3, ballast: 1, wheelPowered: 2, engineBig: 1 },
+    inventory: { frame: 3, ballast: 1, wheelPowered: 2, engineBig: 1, booster: 1 },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -469,9 +530,9 @@ export const LEVELS: Level[] = [
       [58, 4.75],
     ],
     stars: [
-      { x: 14, h: 1.35 },
-      { x: 30, h: 1.35 },
-      { x: 46, h: 1.35 },
+      { x: 14, y: 2.7 },
+      { x: 30, y: 6.2 },
+      { x: 46, y: 9.6 },
     ],
     goals: goals(9, { kind: "mass", value: 12 }),
     blueprint: [
@@ -481,11 +542,15 @@ export const LEVELS: Level[] = [
       { kind: "engineBig", col: 2, row: 2 },
       { kind: "wheelPowered", col: 2, row: 3 },
       { kind: "wheelPowered", col: 4, row: 3 },
+      { kind: "booster", col: 4, row: 1 },
+    ],
+    program: [
+      { action: "thrust", duration: 2, power: 1 },
+      { action: "coast", duration: 8 },
     ],
   },
   {
     id: "metal-ridge",
-    zone: "rust-gully",
     focus: "metal",
     nameKey: "level.metal-ridge.name",
     blurbKey: "level.metal-ridge.blurb",
@@ -493,7 +558,7 @@ export const LEVELS: Level[] = [
     tutorial: ["tutorial.metal", "tutorial.mounting"],
     goalX: 56,
     spawnX: 1.4,
-    inventory: { frame: 2, metal: 3, wheelPowered: 2, engine: 1 },
+    inventory: { frame: 2, metal: 3, wheelPowered: 2, engine: 1, engineSmall: 1 },
     terrain: [
       [-12, 0.5],
       [0, 0.5],
@@ -519,13 +584,13 @@ export const LEVELS: Level[] = [
       { kind: "metal", col: 4, row: 2 },
       { kind: "frame", col: 5, row: 2 },
       { kind: "engine", col: 3, row: 2 },
+      { kind: "engineSmall", col: 2, row: 2 },
       { kind: "wheelPowered", col: 2, row: 3 },
       { kind: "wheelPowered", col: 5, row: 3 },
     ],
   },
   {
     id: "detacher-drop",
-    zone: "rust-gully",
     focus: "devices",
     nameKey: "level.detacher-drop.name",
     blurbKey: "level.detacher-drop.blurb",
@@ -566,7 +631,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "tnt-tunnel",
-    zone: "rust-gully",
     focus: "devices",
     nameKey: "level.tnt-tunnel.name",
     blurbKey: "level.tnt-tunnel.blurb",
@@ -607,12 +671,11 @@ export const LEVELS: Level[] = [
   },
   {
     id: "spring-launch",
-    zone: "rust-gully",
     focus: "spring",
     nameKey: "level.spring-launch.name",
     blurbKey: "level.spring-launch.blurb",
     hintKey: "level.spring-launch.hint",
-    tutorial: ["tutorial.spring", "tutorial.deviceKeys"],
+    tutorial: ["tutorial.fuel", "tutorial.spring"],
     goalX: 52,
     spawnX: 1.4,
     inventory: { frame: 4, wheel: 2, engineSmall: 1, spring: 1 },
@@ -648,7 +711,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "gear-train",
-    zone: "rust-gully",
     focus: "routing",
     nameKey: "level.gear-train.name",
     blurbKey: "level.gear-train.blurb",
@@ -656,7 +718,16 @@ export const LEVELS: Level[] = [
     tutorial: ["tutorial.gearTrain", "tutorial.routing"],
     goalX: 56,
     spawnX: 1.4,
-    inventory: { frame: 5, glass: 2, wheelPowered: 2, engineBig: 1, spring: 1, engine: 1 },
+    inventory: {
+      frame: 5,
+      glass: 2,
+      wheelPowered: 2,
+      engineBig: 1,
+      spring: 1,
+      engine: 1,
+      tankLiquid: 1,
+      jet: 1,
+    },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -688,11 +759,17 @@ export const LEVELS: Level[] = [
       { kind: "engineBig", col: 0, row: 2 },
       { kind: "wheelPowered", col: 0, row: 3 },
       { kind: "wheelPowered", col: 5, row: 3 },
+      { kind: "tankLiquid", col: 0, row: 1 },
+      { kind: "jet", col: 5, row: 1 },
+    ],
+    fuelPods: [{ x: 10, y: 0.5, radius: 1.6, liquid: 3 }],
+    program: [
+      { action: "thrust", duration: 2, power: 1 },
+      { action: "coast", duration: 20 },
     ],
   },
   {
     id: "weight-limit",
-    zone: "rust-gully",
     focus: "engine",
     nameKey: "level.weight-limit.name",
     blurbKey: "level.weight-limit.blurb",
@@ -730,7 +807,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "rust-finale",
-    zone: "rust-gully",
     focus: "mix",
     nameKey: "level.rust-finale.name",
     blurbKey: "level.rust-finale.blurb",
@@ -747,6 +823,7 @@ export const LEVELS: Level[] = [
       engineBig: 1,
       engine: 1,
       spring: 1,
+      booster: 1,
     },
     terrain: [
       [-12, 0],
@@ -781,21 +858,25 @@ export const LEVELS: Level[] = [
       { kind: "engine", col: 1, row: 2 },
       { kind: "wheelPowered", col: 0, row: 3 },
       { kind: "wheelPowered", col: 5, row: 3 },
+      { kind: "booster", col: 4, row: 1 },
+    ],
+    program: [
+      { action: "thrust", duration: 1.5, power: 1 },
+      { action: "coast", duration: 10 },
     ],
   },
 
-  // ---------- Zone 3 · Cloud Steps ----------
+  // ---------- Chapter 5 · Heaven ----------
   {
     id: "balloon-lift",
-    zone: "cloud-steps",
     focus: "balloon",
     nameKey: "level.balloon-lift.name",
     blurbKey: "level.balloon-lift.blurb",
     hintKey: "level.balloon-lift.hint",
-    tutorial: ["tutorial.balloon", "tutorial.mounting"],
+    tutorial: ["tutorial.balloon", "tutorial.rotor"],
     goalX: 54,
     spawnX: 1.4,
-    inventory: { frame: 4, wheel: 2, engineSmall: 1, balloon: 3 },
+    inventory: { frame: 4, wheel: 2, engineSmall: 1, balloon: 3, rotor: 1 },
     terrain: [
       [-12, 6],
       [0, 6],
@@ -812,9 +893,9 @@ export const LEVELS: Level[] = [
       [62, 4.0],
     ],
     stars: [
-      { x: 18, y: 7.4 },
-      { x: 28, y: 0.6 },
-      { x: 44, h: 1.6 },
+      { x: 14, y: 11.7 },
+      { x: 28, y: 16.7 },
+      { x: 44, y: 22.2 },
     ],
     goals: goals(38),
     blueprint: [
@@ -831,12 +912,11 @@ export const LEVELS: Level[] = [
   },
   {
     id: "wing-note",
-    zone: "cloud-steps",
     focus: "wing",
     nameKey: "level.wing-note.name",
     blurbKey: "level.wing-note.blurb",
     hintKey: "level.wing-note.hint",
-    tutorial: ["tutorial.wing", "tutorial.tail"],
+    tutorial: ["tutorial.propeller", "tutorial.wing"],
     goalX: 58,
     spawnX: 1.4,
     inventory: {
@@ -846,6 +926,7 @@ export const LEVELS: Level[] = [
       wing: 2,
       tail: 1,
       rocket: 1,
+      propeller: 1,
     },
     terrain: [
       [-12, 9],
@@ -864,11 +945,11 @@ export const LEVELS: Level[] = [
       [68, 1.0],
     ],
     stars: [
-      { x: 20, h: 3.8 },
-      { x: 38, h: 1.8 },
-      { x: 50, h: 1.5 },
+      { x: 14, y: 10.9 },
+      { x: 26, y: 15.9 },
+      { x: 48, y: 21.2 },
     ],
-    goals: goals(10),
+    goals: goals(14),
     blueprint: [
       { kind: "frame", col: 1, row: 2 },
       { kind: "frame", col: 2, row: 2 },
@@ -880,11 +961,11 @@ export const LEVELS: Level[] = [
       { kind: "tail", col: 1, row: 1 },
       { kind: "wing", col: 2, row: 1 },
       { kind: "rocket", col: 4, row: 1 },
+      { kind: "propeller", col: 3, row: 1 },
     ],
   },
   {
     id: "umbrella-drop",
-    zone: "cloud-steps",
     focus: "umbrella",
     nameKey: "level.umbrella-drop.name",
     blurbKey: "level.umbrella-drop.blurb",
@@ -908,7 +989,7 @@ export const LEVELS: Level[] = [
       [64, 1.6],
     ],
     stars: [
-      { x: 17.5, y: 6.0 },
+      { x: 18.5, y: 8.8 },
       { x: 24, y: 3.5 },
       { x: 38, h: 1.5 },
     ],
@@ -925,7 +1006,6 @@ export const LEVELS: Level[] = [
   },
   {
     id: "rocket-hop",
-    zone: "cloud-steps",
     focus: "rocket",
     nameKey: "level.rocket-hop.name",
     blurbKey: "level.rocket-hop.blurb",
@@ -965,12 +1045,11 @@ export const LEVELS: Level[] = [
   },
   {
     id: "cloud-stairs",
-    zone: "cloud-steps",
-    focus: "power",
+    focus: "hazards",
     nameKey: "level.cloud-stairs.name",
     blurbKey: "level.cloud-stairs.blurb",
     hintKey: "level.cloud-stairs.hint",
-    tutorial: ["tutorial.powered", "tutorial.ballast"],
+    tutorial: ["tutorial.hazards", "tutorial.groups"],
     goalX: 56,
     spawnX: 1.4,
     inventory: { frame: 4, ballast: 1, wheelPowered: 2, engineBig: 1, engine: 1 },
@@ -1006,15 +1085,17 @@ export const LEVELS: Level[] = [
       { kind: "wheelPowered", col: 2, row: 3 },
       { kind: "wheelPowered", col: 4, row: 3 },
     ],
+    hazards: [
+      { kind: "volcano", x: 27, y: 2.8, w: 4, h: 6, triggerX: 20, radius: 8, strength: 18 },
+    ],
   },
   {
     id: "sky-route",
-    zone: "cloud-steps",
     focus: "mix",
     nameKey: "level.sky-route.name",
     blurbKey: "level.sky-route.blurb",
     hintKey: "level.sky-route.hint",
-    tutorial: ["tutorial.balloon", "tutorial.routing"],
+    tutorial: ["tutorial.gas", "tutorial.balloon"],
     goalX: 56,
     spawnX: 1.4,
     inventory: {
@@ -1052,7 +1133,7 @@ export const LEVELS: Level[] = [
       { x: 30, h: 1.5 },
       { x: 44, h: 1.5 },
     ],
-    goals: goals(15),
+    goals: goals(18),
     blueprint: [
       { kind: "frame", col: 1, row: 2 },
       { kind: "metal", col: 2, row: 2 },
@@ -1068,18 +1149,21 @@ export const LEVELS: Level[] = [
       { kind: "balloon", col: 2, row: 1 },
       { kind: "balloon", col: 6, row: 1 },
     ],
+    hazards: [
+      { kind: "gas", x: 31, y: 3.6, w: 6, h: 7, strength: 0.7 },
+      { kind: "water", x: 46, y: 7.6, w: 6, h: 2.2, strength: 0.8 },
+    ],
   },
   {
     id: "pig-glide",
-    zone: "cloud-steps",
     focus: "wing",
     nameKey: "level.pig-glide.name",
     blurbKey: "level.pig-glide.blurb",
     hintKey: "level.pig-glide.hint",
-    tutorial: ["tutorial.pig", "tutorial.wing"],
+    tutorial: ["tutorial.pig", "tutorial.bioWing"],
     goalX: 56,
     spawnX: 1.4,
-    inventory: { frame: 3, wheel: 2, wheelSmall: 1, wing: 2, tail: 1 },
+    inventory: { frame: 3, wheel: 2, wheelSmall: 1, wing: 2, bioWing: 1, bioProp: 1, tail: 1 },
     terrain: [
       [-12, 12],
       [0, 12],
@@ -1108,72 +1192,77 @@ export const LEVELS: Level[] = [
       { kind: "wheelSmall", col: 4, row: 3 },
       { kind: "tail", col: 2, row: 1 },
       { kind: "wing", col: 3, row: 1 },
-      { kind: "wing", col: 4, row: 1 },
+      { kind: "bioWing", col: 4, row: 1 },
     ],
   },
   {
     id: "sky-finale",
-    zone: "cloud-steps",
-    focus: "mix",
+    focus: "program",
     nameKey: "level.sky-finale.name",
     blurbKey: "level.sky-finale.blurb",
     hintKey: "level.sky-finale.hint",
-    tutorial: ["tutorial.balloon", "tutorial.rocket"],
-    goalX: 60,
+    tutorial: ["tutorial.program", "tutorial.staging"],
+    goalX: 48,
     spawnX: 1.4,
     inventory: {
-      frame: 5,
-      metal: 2,
-      ballast: 1,
-      glass: 2,
+      frame: 4,
+      metal: 1,
       wheelPowered: 2,
-      engineBig: 1,
       engine: 1,
-      balloon: 2,
-      rocket: 1,
-      spring: 1,
+      missile: 1,
+      tankLiquid: 1,
+      detacher: 1,
+      booster: 1,
+      tnt: 1,
     },
     terrain: [
       [-12, 6],
       [0, 6],
-      [8, 6.1],
-      [14, 6.5],
-      [20, 5.0],
-      [24, 3.0],
-      [28, 4.0],
-      [34, 5.5],
-      [40, 7.0],
-      [46, 8.0],
-      [52, 8.6],
-      [58, 9.0],
-      [66, 9.2],
+      [60, 6],
+      [70, 6],
     ],
     stars: [
-      { x: 16, h: 1.6 },
-      { x: 30, h: 1.7 },
-      { x: 48, h: 1.7 },
+      { x: 16, h: 1.5 },
+      { x: 32, h: 1.5 },
+      { x: 44, h: 1.5 },
     ],
-    goals: goals(14),
+    goals: goals(12),
     blueprint: [
-      { kind: "frame", col: 1, row: 2 },
-      { kind: "metal", col: 2, row: 2 },
       { kind: "frame", col: 3, row: 2 },
-      { kind: "ballast", col: 4, row: 2 },
-      { kind: "engineBig", col: 2, row: 2 },
-      { kind: "engine", col: 3, row: 2 },
-      { kind: "wheelPowered", col: 1, row: 3 },
-      { kind: "wheelPowered", col: 4, row: 3 },
-      { kind: "balloon", col: 2, row: 1 },
-      { kind: "balloon", col: 3, row: 1 },
-      { kind: "rocket", col: 4, row: 1 },
+      { kind: "frame", col: 4, row: 2 },
+      { kind: "frame", col: 5, row: 2 },
+      { kind: "metal", col: 6, row: 2 },
+      { kind: "wheelPowered", col: 3, row: 3 },
+      { kind: "wheelPowered", col: 6, row: 3 },
+      { kind: "engine", col: 4, row: 2 },
+      { kind: "missile", col: 3, row: 1, group: 1 },
+      { kind: "tankLiquid", col: 4, row: 1 },
+      { kind: "detacher", col: 2, row: 2, group: 2 },
+      { kind: "frame", col: 1, row: 2, group: 2 },
+      { kind: "booster", col: 1, row: 1, group: 2 },
+      { kind: "tnt", col: 0, row: 2, group: 2 },
+    ],
+    fuelPods: [{ x: 12, y: 6.5, radius: 1.7, liquid: 2.5 }],
+    program: [
+      { action: "thrust", duration: 2.5, power: 1 },
+      { action: "turn", duration: 0.35, power: 0.25, direction: 1 },
+      { action: "stage", duration: 0, target: 2 },
+      { action: "thrust", duration: 2, power: 1 },
+      { action: "detonate", duration: 0, target: 2 },
     ],
   },
 ];
 
 export const LEVEL_INDEX = new Map(LEVELS.map((level, index) => [level.id, index]));
 
-export const ZONE_LEVELS = (zone: ZoneId): Array<{ level: Level; index: number }> =>
-  LEVELS.map((level, index) => ({ level, index })).filter((entry) => entry.level.zone === zone);
+export const CHAPTER_LEVELS = (chapter: ChapterId): Array<{ level: Level; index: number }> => {
+  const chapterDef = CHAPTERS.find((entry) => entry.id === chapter);
+  if (!chapterDef) return [];
+  const order = new Map(chapterDef.levelIds.map((id, index) => [id, index]));
+  return LEVELS.map((level, index) => ({ level, index }))
+    .filter((entry) => order.has(entry.level.id))
+    .sort((a, b) => (order.get(a.level.id) ?? 0) - (order.get(b.level.id) ?? 0));
+};
 
 export const AVAILABLE_PARTS = (level: Level): PartKind[] =>
   PART_ORDER.filter((kind) => (level.inventory[kind] ?? 0) > 0);

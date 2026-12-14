@@ -9,27 +9,35 @@
 [![planck.js](https://img.shields.io/badge/planck.js-1.5-4B5563)](https://piqnt.com/planck.js/)
 [![Canvas 2D](https://img.shields.io/badge/Canvas-2D-E34F26)](https://developer.mozilla.org/docs/Web/API/Canvas_API)
 
-A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. A 24-level campaign spans three zones, each level scores three stars, and every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
+A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. Twenty-four levels span six chapters across Earth, the Moon, Mars, Heaven and Hell, and each level scores three stars. Every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
 
-![Campaign map](screenshots/campaign.png)
+![Hell and the volcano](screenshots/world-hell.png)
+
+![Programmed missile staging](screenshots/missile.png)
 
 ## Features
 
-- **A 24-level campaign in three zones** — Mud Flats teaches the chassis, engines, gearing and power routing; Rust Gully adds ballast, metal, springs and gadgets; Cloud Steps moves to balloons, wings, rockets and the pig's own legs. The zone map shows stars per zone, and clearing a level unlocks the next.
+- **Six chapters, five worlds, one unlock chain** — Earthworks and Ironworks teach the chassis, engines, gearing and power routing; Moonbase flips to one-sixth gravity and solid boosters; Mars Outpost adds thin air, crosswinds, liquid fuel and a refill depot; Heaven's Gate uses dense air for propellers and lift; Inferno finishes with heavy gravity, a live volcano, gas and a programmable missile. The chapter map shows stars per chapter; clearing a level unlocks the next.
+- **Five physics regimes, not five palettes** — gravity runs 2.7 m/s² on the Moon to 18.5 m/s² in Hell, air density 0.015 to 3.4, ground friction 0.68 to 0.95, and Mars/Hell carry gusting crosswinds. Wings, balloons, propellers and drag all read the same per-world values.
+- **Fuel, refills and staged boosters** — liquid tanks feed jets and guided missiles, solid boosters carry their own propellant, and a fuel pod on the route refills whatever tank is dry. Burned propellant leaves the mass; a detacher between booster and body is a real stage joint.
+- **Programmable flight** — a compact sequence editor orders thrust, turns, staging and detonation. A missile follows the program with inertia, so turns are torques, not teleports. The Sky Finale blueprint runs thrust → turn → stage → thrust → detonate and drops its booster stage behind the cart.
+- **Propellers, rotors and biotech** — the engine network can drive a top propeller or a lifting rotor; a living bio wing trades low-speed lift for drag and an early stall; a bio propeller flaps without an engine. Wings and tails still stall past their critical angle.
+- **Hazards interact with the build** — lava burns wood but not metal, water drags and floats, gas vents push everything up, and the Hell volcano fires a radial blast once the cart crosses its trigger line.
+- **Control groups and a free camera** — paint any part into groups 1–6 in the workshop, then toggle a group independently during a run. Drag to pan, wheel or buttons to zoom, and Q/E or buttons to rotate the whole run view.
 - **Three stars, three goals** — each level awards one star for reaching the cake, one for collecting all three star crates, and one for finishing under a time limit or inside a build limit (mass or part count). The result dialog lists every goal, and the best star count is saved per level.
 - **Recommended blueprints and auto-saved builds** — every level ships with a drivable layout, keystrokes included ("Space at the gully", "F on the spring bridge"). "Use blueprint" lays it out in one click, and any custom layout is written to `localStorage` as you edit.
-- **Nineteen part kinds in four categories** — structure, power, aero, and gadgets. Wood, metal, ballast, and glass cells trade mass against weld strength and blast resistance; engines fit inside hollow cells; three wheel classes clip to cell edges; balloons, umbrellas, wings, and tails mount on top. Parts rotate in 90° steps.
+- **Twenty-seven part kinds in five categories** — structure, power, aero, biotech and gadgets. Wood, metal, ballast, and glass cells trade mass against weld strength and blast resistance; engines fit inside hollow cells; three wheel classes clip to cell edges; balloons, umbrellas, wings, tails, propellers, rotors and bio parts mount on top; tanks, jets, boosters and missiles clip to the outside. Parts rotate in 90° steps.
 - **Three distinct engines and a real drivetrain** — the small engine is light and slow-revving, the medium is the all-rounder, and the big engine is heavy with twice the torque. Stacking engines adds torque and power, while the slowest gear sets the cart's top speed. The builder reports source, power, torque, top speed, mass, and driven wheels live.
 - **Power has to travel** — wood, metal, and ballast cells conduct torque; glass insulates; air gaps break the circuit; ropes and gadgets do not conduct; a spring conducts only along its two ends with 15% loss. Normal wheels put down 55% of their share, powered wheels 100%, and small wheels are idlers. With no drive engine, the pig pedals.
 - **Directional mounting** — engines cannot face backwards, springs mount only by their ends, rockets cannot exhaust into a solid neighbour, and every wrong mount is refused with a reason while valid cells snap green.
-- **Real rigid-body physics** — planck.js (a Box2D port) runs at a fixed 60Hz step. Engine torque drives the wheels through the network, wheel friction limits traction, rolling resistance slows the cart, balloons pull upward, rockets give a short burn, wings trade speed for lift and drag, umbrellas catch air, and tails steady the nose. Total mass, center of gravity, and wheelbase all change the result.
+- **Real rigid-body physics** — planck.js (a Box2D port) runs at a fixed 60Hz step. Engine torque drives the wheels through the network, wheel friction limits traction, rolling resistance slows the cart, balloons pull upward with world density, rockets and jets burn fuel, propellers and rotors convert engine power into thrust, wings trade speed for lift and drag, umbrellas catch air, and tails steady the nose. Total mass, center of gravity, fuel burn and wheelbase all change the result.
 - **Star crates** — three crates wait along each course; they are collected by proximity to the cart or the pig, and collecting all three is one of the level's three stars.
-- **Live part switches** — number keys `1`–`9` or the Parts panel toggle rockets, balloons, wings, and umbrellas mid-run.
+- **Live part switches and groups** — the Parts panel toggles devices mid-run; `1`–`6` activate a control group when that group exists, and group chips in the run dock show which groups are live.
 - **A builder that explains itself** — hover cells turn green or red with the exact mounting reason, driven wheels get a ring, and the power strip updates on every placement. Selecting a part shows its mass, torque, gear, drive share, weld strength or lift in the part sheet.
 - **Pig notes and compact goals** — a collapsible guide carries the level hint and two short tutorial bullets; the HUD summarises the three stars as cake, crates and the third condition.
-- **English by default, Chinese on demand** — a visible EN / 中文 switch in the top bar and in the result dialog updates every string immediately, persists to `localStorage`, and sets `document.documentElement.lang`. No reload needed. Zone names, level briefs, goals, tutorials and part stats are all translated.
+- **English by default, Chinese on demand** — a visible EN / 中文 switch in the top bar and in the result dialog updates every string immediately, persists to `localStorage`, and sets `document.documentElement.lang`. No reload needed. Chapter names, level briefs, goals, tutorials and part stats are all translated.
 - **Procedural art and audio** — Canvas 2D draws paper, ink, moss, and tomato red; WebAudio synthesizes engine, rocket, star, win, and lose sounds. No textures, sprite sheets, or audio files.
-- **Keyboard, mouse, and touch** — place parts by tapping cells or by moving a cursor with the arrow keys; drive with the arrow keys or on-screen buttons. The campaign map and builder reflow from 390×844 to desktop.
+- **Keyboard, mouse, and touch** — place parts by tapping cells or by moving a cursor with the arrow keys; drive with the arrow keys or on-screen buttons; drag the run view to pan, wheel/`+`/`-` to zoom, and `Q`/`E` to rotate. The campaign map, builder and run dock reflow from 390×844 to desktop.
 - **Lightweight static build** — no UI framework. Vite outputs a relative-path bundle that works from a GitHub Pages project subpath.
 - **Accessibility details** — Chinese and English `aria-label`s, `aria-live` announcements, and `prefers-reduced-motion` support.
 
@@ -41,13 +49,16 @@ A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wh
 
 ## Campaign
 
-Each zone adds one idea at a time, then asks for it combined with the last.
+Each chapter adds one idea at a time, then asks for it combined with the last.
 
-| Zone | Levels | Teaches |
-| --- | --- | --- |
-| 1 · Mud Flats | Push Off, Engine Drop, Powered Pair, Idler Run, Twin Torque, Glass Ceiling, Spring Link, Mud Flat Finale | Pig power, engines in hollow cells, powered vs normal vs small wheels, stacked torque, glass insulation, spring links, a routed finale |
-| 2 · Rust Gully | Ballast Climb, Metal Ridge, Detacher Drop, TNT Tunnel, Spring Launch, Gear Train, Weight Limit, Rust Finale | Ballast, metal welds, detachers, TNT, spring launches, two-engine gear trains, part budgets |
-| 3 · Cloud Steps | Balloon Lift, Wing Note, Umbrella Drop, Rocket Hop, Cloud Stairs, Sky Route, Pig Glide, Sky Finale | Balloons, wings and tails, umbrellas, rockets, terraces, mixed materials, pig-only flight |
+| Chapter | World | Levels | Teaches |
+| --- | --- | --- | --- |
+| 1 · Earthworks | Earth | Push Off, Engine Drop, Powered Pair, Idler Run | Pig power, engines in hollow cells, powered vs normal vs small wheels |
+| 2 · Ironworks | Earth | Twin Torque, Glass Ceiling, Spring Link, Mud Flat Finale | Stacked torque, glass insulation, spring links, routed power |
+| 3 · Moonbase | Moon | Ballast Climb, Metal Ridge, Detacher Drop, TNT Tunnel | Low gravity, solid boosters, heavy ballast, metal welds, detachers and TNT |
+| 4 · Mars Outpost | Mars | Spring Launch, Gear Train, Weight Limit, Rust Finale | Thin air, crosswinds, liquid fuel, a refill pod, gear trains and part budgets |
+| 5 · Heavens Gate | Heaven | Balloon Lift, Wing Note, Pig Glide, Rocket Hop | Dense air, balloons, propellers, wings, bio wings and pig-only flight |
+| 6 · Inferno | Hell | Cloud Stairs, Sky Route, Umbrella Drop, Sky Finale | Heavy gravity, volcano, gas, water, umbrellas, control groups, programmed missile and staging |
 
 Star rules follow the original structure: one star for the cake, one for all three star crates, and one for a time or build target shown on the level card.
 
@@ -71,7 +82,10 @@ Star rules follow the original structure: one star for the cake, one for all thr
 | `→` / `D` or the on-screen right arrow | Accelerate (62% default throttle, full while held) |
 | `←` / `A` or the on-screen left arrow | Brake / reverse (−58% throttle) |
 | `Space` | Fire a rocket |
-| `1`–`9` | Toggle the matching part |
+| `1`–`6` | Toggle control group 1–6 when the build has one; otherwise toggle the matching device |
+| `Q` / `E` | Rotate the camera left / right |
+| `+` / `-` | Zoom the camera in / out |
+| Drag / wheel | Pan / zoom the camera |
 | `R` | Restart the current run |
 | `Esc` | Close the Parts panel; press again to return to the workshop |
 | Parts / Try again / Back to workshop | Open live switches / retry / return to build mode |
@@ -127,10 +141,10 @@ bun run build   # vite build
 Latest measured results:
 
 - `bun run check`: passes with no TypeScript errors.
-- `bun test`: 54 passing tests across 7 files, including power-path, mounting, measured-engine, aero, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics and asserts the finish, all three crates and the third star condition.
-- `bun run build`: 16 modules; JS 386.60 kB (100.75 kB gzip), CSS 24.62 kB (5.84 kB gzip), HTML 11.24 kB (3.21 kB gzip), Fredoka woff2 29.73 kB.
-- Language switch tested in Chromium at 1280×720 and 390×844: campaign map, workshop, HUD, coach and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
-- The campaign map, workshop and two solutions were played through the built `dist/` in Chromium at 1280×720; the mobile map and workshop were checked at 390×844. `screenshots/campaign.png`, `campaign-mobile.png`, `workshop.png`, `workshop-mobile.png`, `run.png`, `solution-rocket.png` and `solution-balloon.png` are those captures.
+- `bun test`: 79 passing tests across 13 files, including power-path, mounting, measured-engine, aero, world rules, fuel, programs, groups, camera, hazards, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics with its world and program, and asserts the finish, all three crates and the third star condition.
+- `bun run build`: 22 modules; JS 435.53 kB (115.37 kB gzip), CSS 27.45 kB (6.49 kB gzip), HTML 13.12 kB (3.54 kB gzip), Fredoka woff2 29.73 kB.
+- Language switch tested in Chromium at 1280×720 and 390×844: campaign map, workshop, HUD, coach, program editor and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
+- World and mechanic captures at 1280×720 and 390×844: `world-earth.png`, `world-moon.png`, `world-mars.png`, `world-heaven.png`, `world-hell.png`, `aircraft.png`, `missile.png`, `fuel-refill.png`, `volcano.png`, `groups-camera.png` and `program-editor.png`, each with a `-mobile` counterpart.
 
 ## Project structure
 
@@ -143,7 +157,13 @@ Latest measured results:
 │   ├── aero.ts         # Air density, balloons, airfoils, drag, thrust constants
 │   ├── physics.ts      # planck.js world, terrain sampling, vehicle assembly, stepping
 │   ├── render.ts       # Canvas 2D scene, cart, terrain, particles, build view
-│   ├── levels.ts       # 24 levels in 3 zones: terrain, crates, goals, tutorials, blueprints
+│   ├── levels.ts       # 24 levels in 6 world chapters: terrain, crates, goals, tutorials, blueprints
+│   ├── worlds.ts       # Earth/Moon/Mars/Heaven/Hell gravity, air, friction and wind
+│   ├── fuel.ts         # solid/liquid propellant, burn and refill
+│   ├── program.ts      # timed thrust/turn/stage/detonate state machine
+│   ├── groups.ts       # independent 1–6 control groups
+│   ├── camera.ts       # pan, zoom and rotate transforms
+│   ├── scene.ts        # hazards, volcano triggers and fuel pods
 │   ├── parts.ts        # Part definitions, categories, mass, wheel and engine ratings, icons
 │   ├── power.ts        # Power network: conduction, path loss, wheel shares, stats
 │   ├── build-rules.ts  # Shared placement/mount rules for hover, clicks and validation

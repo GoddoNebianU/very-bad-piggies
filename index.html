@@ -92,6 +92,7 @@
           <span class="hud-num" id="hudNum">01</span>
           <div class="hud-copy">
             <strong id="hudName">Mud Run</strong>
+            <span class="hud-world" id="hudWorld"></span>
             <span id="hudGoal">Cake · 3 stars</span>
           </div>
           <div class="hud-readout">
@@ -123,6 +124,18 @@
           <div class="part-tabs" id="partTabs" role="group" aria-label="Part categories" data-i18n-aria="build.tabsAria"></div>
           <div class="inventory" id="inventory" role="group" aria-label="Available parts" data-i18n-aria="build.inventoryAria"></div>
           <div class="part-sheet" id="partSheet" role="status" aria-live="polite" aria-label="Selected part stats"></div>
+          <div class="build-groups" id="buildGroups" role="group" aria-label="Control groups"></div>
+          <details class="program-panel" id="programPanel">
+            <summary><span data-i18n="program.title">Flight program</span> <span id="programSummary"></span></summary>
+            <div class="program-body">
+              <div class="program-steps" id="programSteps"></div>
+              <div class="program-actions">
+                <button class="btn btn-quiet" id="programAdd" type="button" data-i18n="program.add">Add step</button>
+                <button class="btn btn-quiet" id="programClear" type="button" data-i18n="program.clear">Clear</button>
+              </div>
+              <p class="program-hint" data-i18n="program.hint">Steps run top to bottom when the run starts.</p>
+            </div>
+          </details>
           <div class="build-stats" id="buildStats" role="status" aria-live="polite"></div>
         </div>
         <div class="dock-actions">
@@ -162,6 +175,16 @@
           <button class="btn btn-quiet" id="aeroBtn" type="button" aria-pressed="false" data-i18n="run.aero">Aero data</button>
           <button class="btn btn-quiet" id="restartBtn" type="button" data-i18n="run.restart">Try again</button>
           <button class="btn btn-quiet" id="workshopBtn" type="button" data-i18n="run.workshop">Back to workshop</button>
+        </div>
+        <div class="run-extra">
+          <div class="run-groups" id="runGroups" role="group" aria-label="Control groups"></div>
+          <div class="camera-controls" role="group" aria-label="Camera">
+            <button class="btn btn-quiet" id="camZoomOut" type="button" data-i18n-aria="camera.zoomOut" data-i18n="camera.zoomOut">Zoom out</button>
+            <button class="btn btn-quiet" id="camZoomIn" type="button" data-i18n-aria="camera.zoomIn" data-i18n="camera.zoomIn">Zoom in</button>
+            <button class="btn btn-quiet" id="camRotL" type="button" data-i18n-aria="camera.rotateLeft" data-i18n="camera.rotateLeft">Rotate left</button>
+            <button class="btn btn-quiet" id="camRotR" type="button" data-i18n-aria="camera.rotateRight" data-i18n="camera.rotateRight">Rotate right</button>
+            <button class="btn btn-quiet" id="camReset" type="button" data-i18n-aria="camera.reset" data-i18n="camera.reset">Reset camera</button>
+          </div>
         </div>
       </section>
 

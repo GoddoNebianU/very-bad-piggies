@@ -26,7 +26,7 @@ export const BALLOON_ROPE_LENGTH = 1.15;
 export const CHASSIS_DRAG_CDA = 0.096;
 export const WHEEL_DRAG_CDA = 0.02;
 export const UMBRELLA_DRAG_CDA = 1.0;
-export const ROCKET_THRUST = 55;
+export const ROCKET_THRUST = 72;
 
 /** Standard 2-D strip airfoil data. */
 export interface AirfoilSpec {
@@ -56,6 +56,17 @@ export const WING: AirfoilSpec = {
   cd0: 0.022,
   induced: 0.055,
   stallBlend: 0.35,
+};
+
+/** Living membrane wing: more lift at low speed, more drag, earlier stall. */
+export const BIO_WING: AirfoilSpec = {
+  area: 0.88,
+  cl0: 0.34,
+  clAlpha: 5.6,
+  alphaStall: (12 * Math.PI) / 180,
+  cd0: 0.034,
+  induced: 0.064,
+  stallBlend: 0.42,
 };
 
 export const TAIL: AirfoilSpec = {
@@ -124,6 +135,7 @@ export function airfoilForces(
   vy: number,
   chordAngle: number,
   spec: AirfoilSpec = WING,
+  airDensity = AIR_DENSITY,
 ): AirfoilForces {
   const speed = Math.hypot(vx, vy);
   if (speed < 0.05) {
@@ -139,7 +151,7 @@ export function airfoilForces(
   const aoa = Math.atan2(alongNormal, Math.abs(alongChord) + 1e-9);
   const cl = liftCoefficient(aoa, spec);
   const cd = dragCoefficient(aoa, spec);
-  const q = 0.5 * AIR_DENSITY * speed * speed;
+  const q = 0.5 * Math.max(0, airDensity) * speed * speed;
   const lift = q * spec.area * cl;
   const drag = q * spec.area * cd;
 
@@ -165,14 +177,31 @@ export function airfoilForces(
 }
 
 /** Quadratic drag, returning the force vector. */
-export function quadraticDrag(vx: number, vy: number, cda: number): { x: number; y: number } {
-  const scale = -0.5 * AIR_DENSITY * cda * Math.hypot(vx, vy);
+export function quadraticDrag(
+  vx: number,
+  vy: number,
+  cda: number,
+  airDensity = AIR_DENSITY,
+): { x: number; y: number } {
+  const scale = -0.5 * Math.max(0, airDensity) * cda * Math.hypot(vx, vy);
   return { x: scale * vx, y: scale * vy };
 }
 
-/** Buoyancy of one balloon envelope, N (upward). */
-export const balloonBuoyancy = (): number => AIR_DENSITY * BALLOON_VOLUME * GRAVITY;
+/**
+ * Buoyancy of one balloon envelope, N (upward). In a thinner atmosphere there
+ * is less displaced air, so lift falls with the world's density.
+ */
+export const balloonBuoyancy = (
+  airDensity = AIR_DENSITY,
+  gravity = GRAVITY,
+  buoyancy = 1,
+): number => Math.max(0, airDensity) * BALLOON_VOLUME * gravity * buoyancy;
 
 /** Net lift of one balloon after helium and envelope weight, N. */
-export const balloonNetLift = (): number =>
-  balloonBuoyancy() - (BALLOON_HELIUM_MASS + BALLOON_ENVELOPE_MASS) * GRAVITY;
+export const balloonNetLift = (
+  airDensity = AIR_DENSITY,
+  gravity = GRAVITY,
+  buoyancy = 1,
+): number =>
+  balloonBuoyancy(airDensity, gravity, buoyancy) -
+  (BALLOON_HELIUM_MASS + BALLOON_ENVELOPE_MASS) * gravity;

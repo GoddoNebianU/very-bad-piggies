@@ -18,8 +18,8 @@ import {
   BALLOON_HELIUM_MASS,
   BALLOON_RADIUS,
   BALLOON_ROPE_LENGTH,
+  BIO_WING,
   CHASSIS_DRAG_CDA,
-  GRAVITY,
   ROCKET_THRUST,
   TAIL,
   UMBRELLA_DRAG_CDA,
@@ -55,7 +55,9 @@ import {
 } from "./devices";
 import {
   isEngineKind,
+  isPropulsorKind,
   isStructureKind,
+  isThrusterKind,
   isWheelKind,
   PARTS,
   wheelRadius,
@@ -68,8 +70,40 @@ import {
   analyzeRuntime,
   type PowerAnalysis,
   type PowerPart,
+  type PropMount,
   type WheelMount,
 } from "./power";
+import {
+  BOOSTER_BURN_RATE,
+  BOOSTER_EXHAUST,
+  JET_BURN_RATE,
+  JET_EXHAUST,
+  MISSILE_BURN_RATE,
+  MISSILE_EXHAUST,
+  burnFuel,
+  burnThrust,
+  type FuelType,
+} from "./fuel";
+import {
+  DEFAULT_PROGRAM,
+  advanceProgram,
+  activeCommand,
+  createProgramState,
+  type ProgramState,
+  type ProgramStep,
+} from "./program";
+import {
+  createSceneState,
+  fuelPodReached,
+  hazardContains,
+  takeSceneEvents,
+  volcanoReady,
+  type FuelPodSpec,
+  type HazardSpec,
+  type SceneEvent,
+  type SceneState,
+} from "./scene";
+import { DEFAULT_WORLD, windAcceleration, type WorldRules } from "./worlds";
 
 export { GRAVITY } from "./aero";
 export { findSeat };
@@ -160,6 +194,8 @@ export interface LocalPart {
   active: boolean;
   attached: boolean;
   destroyed: boolean;
+  /** Control group, 1..6, or undefined. */
+  group?: number;
   body?: Body;
   wheelBody?: Body;
   wheelJoint?: RevoluteJoint;
@@ -169,6 +205,12 @@ export interface LocalPart {
   cupBody?: Body;
   spring?: SpringState;
   detachedAt?: number;
+  /** Consumable propellant carried by this part, kg. */
+  fuel: number;
+  fuelCapacity: number;
+  fuelType?: FuelType;
+  /** Shape area used to rebuild mass after fuel burns, m². */
+  area: number;
 }
 
 export interface WeldEdge {
@@ -241,6 +283,23 @@ export interface AeroTelemetry {
   broken: number;
   /** Parts separated from the root island. */
   debrisCount: number;
+  /** Liquid propellant left in attached tanks, kg. */
+  fuelLiquid: number;
+  /** Solid propellant left in attached boosters, kg. */
+  fuelSolid: number;
+  /** Liquid capacity left attached, kg. */
+  fuelLiquidCapacity: number;
+  /** Solid capacity left attached, kg. */
+  fuelSolidCapacity: number;
+  /** Current program step index, -1 when idle. */
+  programStep: number;
+  programDone: boolean;
+  /** Current wind acceleration, m/s². */
+  wind: number;
+  /** Propeller/rotor thrust this step, N. */
+  propThrust: number;
+  /** Jet, booster and missile thrust this step, N. */
+  rocketThrust: number;
 }
 
 export interface Vehicle {
@@ -250,6 +309,12 @@ export interface Vehicle {
   vx: number;
   vy: number;
   mass: number;
+  rules: WorldRules;
+  scene: SceneState;
+  program: ProgramState;
+  programSteps: ProgramStep[];
+  programThrust: number;
+  programTurn: number;
   parts: LocalPart[];
   wheels: LocalPart[];
   balloons: LocalPart[];
@@ -286,6 +351,16 @@ export interface Vehicle {
   contactTnt: Set<LocalPart>;
 }
 
+export interface VehicleOptions {
+  world?: WorldRules;
+  hazards?: HazardSpec[];
+  fuelPods?: FuelPodSpec[];
+  program?: ProgramStep[];
+}
+
+export const vehicleSceneEvents = (vehicle: Vehicle): SceneEvent[] =>
+  takeSceneEvents(vehicle.scene);
+
 export function isConnected(parts: PlacedPart[]): boolean {
   if (parts.length <= 1) return true;
   const map = new Map(parts.map((p) => [`${p.col},${p.row}`, p]));
@@ -321,6 +396,29 @@ const partShape = (kind: PartKind): { hx: number; hy: number } | null => {
 const partMass = (kind: PartKind): number =>
   kind === "balloon" ? BALLOON_MASS : PARTS[kind].mass;
 
+/** Dry part plus any propellant it is carrying. */
+const loadedMass = (part: LocalPart): number =>
+  partMass(part.kind) + (part.fuelType ? Math.max(0, part.fuel) : 0);
+
+/** Rebuild a part body's mass after fuel is burned. */
+const syncPartMass = (part: LocalPart): void => {
+  const body = part.body;
+  if (!body || part.destroyed) return;
+  const mass = loadedMass(part);
+  if (part.area > 0) {
+    for (let fixture = body.getFixtureList(); fixture; fixture = fixture.getNext()) {
+      fixture.setDensity(mass / part.area);
+    }
+    body.resetMassData();
+  } else {
+    body.setMassData({
+      mass,
+      center: Vec2(0, 0),
+      I: Math.max(0.0004, mass * 0.02),
+    });
+  }
+};
+
 const breakImpulse = (part: LocalPart): number => PARTS[part.kind].weldBreak ?? 12;
 const blastBreak = (part: LocalPart): number => PARTS[part.kind].blastBreak ?? 8;
 
@@ -331,7 +429,13 @@ const neighbourCells = (part: { col: number; row: number }) => [
   [part.col - 1, part.row],
 ];
 
-export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: number): Vehicle {
+export function assembleVehicle(
+  parts: PlacedPart[],
+  terrain: Terrain,
+  spawnX: number,
+  options: VehicleOptions = {},
+): Vehicle {
+  const worldRules = options.world ?? DEFAULT_WORLD;
   const gridParts = parts.filter((part) => part.kind !== "rope");
   const massParts = gridParts.filter((part) => part.kind !== "wheel" && part.kind !== "balloon");
   const fallback = massParts.length ? massParts : gridParts;
@@ -339,7 +443,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   let cx = 0;
   let cy = 0;
   for (const part of fallback) {
-    const partMassValue = partMass(part.kind);
+    const partMassValue = partMass(part.kind) + (PARTS[part.kind].fuelCapacity ?? 0);
     mass += partMassValue;
     cx += part.col * CELL * partMassValue;
     cy += -part.row * CELL * partMassValue;
@@ -348,20 +452,28 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   cx /= mass;
   cy /= mass;
 
-  const localParts: LocalPart[] = parts.map((part, nodeId) => ({
-    kind: part.kind,
-    col: part.col,
-    row: part.row,
-    nodeId,
-    ox: part.col * CELL - cx,
-    oy: -part.row * CELL - cy,
-    quarter: (((part.rot ?? 0) % 4) + 4) % 4,
-    spin: 0,
-    active: true,
-    attached: true,
-    destroyed: false,
-    wheelRadius: isWheelKind(part.kind) ? wheelRadius(part.kind) : 0,
-  }));
+  const localParts: LocalPart[] = parts.map((part, nodeId) => {
+    const def = PARTS[part.kind];
+    return {
+      kind: part.kind,
+      col: part.col,
+      row: part.row,
+      nodeId,
+      ox: part.col * CELL - cx,
+      oy: -part.row * CELL - cy,
+      quarter: (((part.rot ?? 0) % 4) + 4) % 4,
+      spin: 0,
+      active: true,
+      attached: true,
+      destroyed: false,
+      group: part.group,
+      wheelRadius: isWheelKind(part.kind) ? wheelRadius(part.kind) : 0,
+      fuel: def.fuelType ? def.fuelCapacity ?? 0 : 0,
+      fuelCapacity: def.fuelType ? def.fuelCapacity ?? 0 : 0,
+      fuelType: def.fuelType,
+      area: 0,
+    };
+  });
 
   let minBottom = Infinity;
   for (const part of localParts) {
@@ -373,14 +485,14 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   }
   if (!Number.isFinite(minBottom)) minBottom = 0;
 
-  const world = new World(Vec2(0, -GRAVITY));
+  const world = new World(Vec2(0, -worldRules.gravity));
   world.setAllowSleeping(false);
   world.setContinuousPhysics(true);
 
   const ground = world.createBody(Vec2(0, 0));
   ground.setUserData({ role: "terrain" });
   ground.createFixture(Chain(terrain.nodes.map((node) => Vec2(node.x, node.y))), {
-    friction: 0.86,
+    friction: worldRules.friction,
     restitution: 0.02,
   });
 
@@ -402,9 +514,10 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     body.setSleepingAllowed(false);
     if (shape) {
       const area = 4 * shape.hx * shape.hy;
+      part.area = area;
       body.createFixture(Box(shape.hx, shape.hy, Vec2(0, 0), (-part.quarter * Math.PI) / 2), {
         density: bodyMass / Math.max(0.0001, area),
-        friction: isStructureKind(part.kind) ? 0.82 : 0.7,
+        friction: (isStructureKind(part.kind) ? 0.82 : 0.7) * (worldRules.friction / 0.86),
         restitution: 0.01,
       });
     } else {
@@ -457,7 +570,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
       bodyOwners.set(cup, part);
       continue;
     }
-    const body = makeBody(part, x, y, partMass(part.kind), partShape(part.kind));
+    const body = makeBody(part, x, y, loadedMass(part), partShape(part.kind));
     part.body = body;
     bodyOwners.set(body, part);
   }
@@ -721,19 +834,20 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
 
   const seatCell = findSeat(parts);
   const seatIndex = findSeatIndex(parts);
-  let seat = { x: 0, y: 0.4 };
-  if (seatCell) {
-    seat = {
-      x: seatCell.col * CELL - cx,
-      y: -seatCell.row * CELL - cy + 0.48,
-    };
-  }
 
   const structures = localParts.filter((part) => isStructureKind(part.kind) && part.body);
   const root = (structures.length ? structures : localParts.filter((part) => part.body)).sort(
     (a, b) => (b.body?.getMass() ?? 0) - (a.body?.getMass() ?? 0),
   )[0]?.body;
   if (!root) throw new Error("vehicle has no body");
+  let seat = { x: 0, y: 0.4 };
+  if (seatCell) {
+    const rootPosition = root.getPosition();
+    seat = {
+      x: spawnX + seatCell.col * CELL - cx - rootPosition.x,
+      y: spawnY - seatCell.row * CELL - cy + 0.48 - rootPosition.y,
+    };
+  }
 
   const wheels = localParts.filter((p) => isWheelKind(p.kind));
   const balloons = localParts.filter((p) => p.kind === "balloon");
@@ -742,7 +856,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     .map((part) => part.spring!) as SpringState[];
 
   let totalMass = 0;
-  for (const part of localParts) totalMass += partMass(part.kind);
+  for (const part of localParts) totalMass += loadedMass(part);
   totalMass = Math.max(0.2, totalMass);
 
   const telemetry: AeroTelemetry = {
@@ -768,6 +882,27 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     weldCount: welds.length,
     broken: 0,
     debrisCount: 0,
+    fuelLiquid: localParts.reduce(
+      (sum, part) => sum + (part.fuelType === "liquid" ? part.fuel : 0),
+      0,
+    ),
+    fuelSolid: localParts.reduce(
+      (sum, part) => sum + (part.fuelType === "solid" ? part.fuel : 0),
+      0,
+    ),
+    fuelLiquidCapacity: localParts.reduce(
+      (sum, part) => sum + (part.fuelType === "liquid" ? part.fuelCapacity : 0),
+      0,
+    ),
+    fuelSolidCapacity: localParts.reduce(
+      (sum, part) => sum + (part.fuelType === "solid" ? part.fuelCapacity : 0),
+      0,
+    ),
+    programStep: -1,
+    programDone: false,
+    wind: 0,
+    propThrust: 0,
+    rocketThrust: 0,
   };
 
   const vehicle: Vehicle = {
@@ -777,6 +912,12 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     vx: 0,
     vy: 0,
     mass: totalMass,
+    rules: worldRules,
+    scene: createSceneState(options.hazards, options.fuelPods),
+    program: createProgramState(options.program ?? DEFAULT_PROGRAM),
+    programSteps: [...(options.program ?? DEFAULT_PROGRAM)],
+    programThrust: 0,
+    programTurn: 0,
     parts: localParts,
     wheels,
     balloons,
@@ -818,6 +959,10 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
       blockedWheels: 0,
       hasDrive: false,
       engineWithoutDrive: false,
+      propellers: [],
+      propPower: 0,
+      propThrust: 0,
+      propellersDriven: 0,
     },
     groundWheels: new Set(),
     seatIndex,
@@ -860,10 +1005,11 @@ export function seatWorld(vehicle: Vehicle): { x: number; y: number } {
 }
 
 /** Queue every live TNT on the vehicle. */
-export function triggerTnt(vehicle: Vehicle): number {
+export function triggerTnt(vehicle: Vehicle, group?: number): number {
   let count = 0;
   for (const part of vehicle.tnts) {
     if (part.destroyed) continue;
+    if (group !== undefined && part.group !== group) continue;
     if (vehicle.blastQueue.some((entry) => entry.part === part)) continue;
     vehicle.blastQueue.push({ part, delay: 0 });
     count++;
@@ -914,10 +1060,11 @@ export function releaseSprings(vehicle: Vehicle): number {
 }
 
 /** Detach every detacher from its neighbours. */
-export function engageDetachers(vehicle: Vehicle): number {
+export function engageDetachers(vehicle: Vehicle, group?: number): number {
   let count = 0;
   for (const part of vehicle.detachers) {
     if (part.destroyed || !part.attached) continue;
+    if (group !== undefined && part.group !== group) continue;
     let broke = 0;
     for (const edge of [...vehicle.welds]) {
       if (edge.broken) continue;
@@ -1142,7 +1289,7 @@ function refreshTopology(vehicle: Vehicle): void {
     if (part.kind === "wheel") {
       const wheelBody = part.wheelBody;
       part.attached = Boolean(wheelBody && reached.has(wheelBody));
-      if (part.attached) attachedMass += partMass(part.kind);
+      if (part.attached) attachedMass += loadedMass(part);
       else if (wheelBody) debris.push(wheelBody);
       continue;
     }
@@ -1155,7 +1302,7 @@ function refreshTopology(vehicle: Vehicle): void {
     if (!body) continue;
     const isReached = reached.has(body);
     part.attached = isReached;
-    if (isReached) attachedMass += partMass(part.kind);
+    if (isReached) attachedMass += loadedMass(part);
     else {
       debris.push(body);
       if (part.detachedAt === undefined) part.detachedAt = vehicle.simTime;
@@ -1210,7 +1357,29 @@ function refreshTopology(vehicle: Vehicle): void {
   vehicle.telemetry.broken = vehicle.broken;
   vehicle.telemetry.debrisCount = vehicle.debris.length;
   vehicle.telemetry.mass = vehicle.totalMass;
+  refreshFuelTelemetry(vehicle);
   refreshPower(vehicle);
+}
+
+function refreshFuelTelemetry(vehicle: Vehicle): void {
+  let liquid = 0;
+  let solid = 0;
+  let liquidCapacity = 0;
+  let solidCapacity = 0;
+  for (const part of vehicle.parts) {
+    if (!part.attached || part.destroyed || !part.fuelType) continue;
+    if (part.fuelType === "liquid") {
+      liquid += part.fuel;
+      liquidCapacity += part.fuelCapacity;
+    } else {
+      solid += part.fuel;
+      solidCapacity += part.fuelCapacity;
+    }
+  }
+  vehicle.telemetry.fuelLiquid = liquid;
+  vehicle.telemetry.fuelSolid = solid;
+  vehicle.telemetry.fuelLiquidCapacity = liquidCapacity;
+  vehicle.telemetry.fuelSolidCapacity = solidCapacity;
 }
 
 function refreshPower(vehicle: Vehicle): void {
@@ -1231,6 +1400,26 @@ function refreshPower(vehicle: Vehicle): void {
     if (!wheel.attached || wheel.destroyed || !wheel.wheelMount) continue;
     mounts.push({ index: wheel.nodeId, mounts: [wheel.wheelMount.nodeId] });
   }
+  const propMounts: PropMount[] = [];
+  for (const part of vehicle.parts) {
+    if (!isPropulsorKind(part.kind) || part.kind === "bioProp") continue;
+    if (!part.attached || part.destroyed || !part.body) continue;
+    const cells: number[] = [];
+    for (const [dx, dy] of CUP_DIRS) {
+      const neighbour = vehicle.parts.find(
+        (candidate) =>
+          candidate.nodeId !== part.nodeId &&
+          isStructureKind(candidate.kind) &&
+          candidate.col === part.col + dx &&
+          candidate.row === part.row + dy &&
+          candidate.attached &&
+          !candidate.destroyed &&
+          candidate.body,
+      );
+      if (neighbour) cells.push(neighbour.nodeId);
+    }
+    propMounts.push({ index: part.nodeId, mounts: cells });
+  }
   const seat = vehicle.parts[vehicle.seatIndex];
   const seatIndex = seat && seat.attached && !seat.destroyed ? vehicle.seatIndex : -1;
   vehicle.power = analyzeRuntime(
@@ -1242,6 +1431,7 @@ function refreshPower(vehicle: Vehicle): void {
       const part = vehicle.parts[index];
       return Boolean(part && part.attached && !part.destroyed);
     },
+    propMounts,
   );
   const power = vehicle.power;
   vehicle.telemetry.driveTorque = power.torque;
@@ -1254,31 +1444,142 @@ function refreshPower(vehicle: Vehicle): void {
 
 const activeEngines = (vehicle: Vehicle) => vehicle.engines.filter((engine) => engine.active && !engine.destroyed);
 
+const airFactor = (vehicle: Vehicle): number =>
+  Math.max(0, Math.min(1.6, vehicle.rules.airDensity / 2.8));
+
+/**
+ * Push every attached body in proportion to its mass. The net force has no
+ * torque about the vehicle's centre of mass, so a top-mounted booster cannot
+ * somersault the cart just by being offset.
+ */
+function applyBodyForce(vehicle: Vehicle, fx: number, fy: number): void {
+  if (!Number.isFinite(fx) || !Number.isFinite(fy) || (fx === 0 && fy === 0)) return;
+  const bodies: Body[] = [];
+  const seen = new Set<Body>();
+  let total = 0;
+  for (const part of vehicle.parts) {
+    if (!part.attached || part.destroyed) continue;
+    for (const body of [part.body, part.wheelBody, part.balloonBody]) {
+      if (!body || seen.has(body) || !body.isDynamic()) continue;
+      seen.add(body);
+      bodies.push(body);
+      total += body.getMass();
+    }
+  }
+  if (!(total > 0)) return;
+  for (const body of bodies) {
+    const share = body.getMass() / total;
+    body.applyForceToCenter(Vec2(fx * share, fy * share), true);
+  }
+}
+
+/** Draw liquid propellant from attached tanks; returns kg actually burned. */
+function drainLiquid(vehicle: Vehicle, demand: number, dt: number): number {
+  let remaining = Math.max(0, demand) * dt;
+  let burned = 0;
+  for (const tank of vehicle.parts) {
+    if (remaining <= 1e-6) break;
+    if (tank.kind !== "tankLiquid" || !tank.attached || tank.destroyed) continue;
+    const amount = Math.min(tank.fuel, remaining);
+    if (amount <= 0) continue;
+    tank.fuel -= amount;
+    remaining -= amount;
+    burned += amount;
+    syncPartMass(tank);
+  }
+  return burned;
+}
+
+function applyHazards(vehicle: Vehicle): void {
+  const scene = vehicle.scene;
+  if (!scene.hazards.length) return;
+  const density = vehicle.rules.airDensity;
+  scene.hazards.forEach((hazard, index) => {
+    if (hazard.kind === "volcano") {
+      if (!volcanoReady(hazard, index, scene, vehicle.x)) return;
+      scene.triggered.add(index);
+      const radius = hazard.radius ?? 9;
+      const strength = hazard.strength ?? 26;
+      scene.events.push({ type: "volcano", x: hazard.x, y: hazard.y ?? 0, amount: strength });
+      for (let body = vehicle.world.getBodyList(); body; body = body.getNext()) {
+        if (!body.isDynamic()) continue;
+        const position = body.getPosition();
+        const distance = Math.hypot(position.x - hazard.x, position.y - (hazard.y ?? 0));
+        if (distance > radius) continue;
+        const falloff = 1 - distance / radius;
+        const impulse = strength * falloff * Math.max(0.2, body.getMass());
+        let dx = position.x - hazard.x;
+        let dy = position.y - (hazard.y ?? 0);
+        const length = Math.hypot(dx, dy) || 1;
+        dx /= length;
+        dy = dy / length + 0.4;
+        body.applyLinearImpulse(Vec2(dx * impulse, dy * impulse), body.getWorldCenter(), true);
+      }
+      return;
+    }
+    for (const part of vehicle.parts) {
+      if (!part.attached || part.destroyed) continue;
+      const body = part.body ?? part.wheelBody ?? part.balloonBody;
+      if (!body) continue;
+      const position = body.getPosition();
+      if (!hazardContains(hazard, position.x, position.y)) continue;
+      const strength = hazard.strength ?? 1;
+      if (hazard.kind === "lava") {
+        if (part.kind === "metal" || part.kind === "ballast") {
+          body.applyForceToCenter(Vec2(0, strength * body.getMass() * 0.4), true);
+          continue;
+        }
+        breakWeldsOf(vehicle, part);
+        part.attached = false;
+        body.applyLinearImpulse(Vec2(0, body.getMass() * strength * 4), body.getWorldCenter(), true);
+        scene.events.push({ type: "lava", x: position.x, y: position.y });
+      } else if (hazard.kind === "water") {
+        const velocity = body.getLinearVelocity();
+        const drag = quadraticDrag(velocity.x, velocity.y, 0.55, density + strength * 2);
+        body.applyForceToCenter(Vec2(drag.x, drag.y + body.getMass() * strength * 6), true);
+      } else if (hazard.kind === "gas") {
+        body.applyForceToCenter(Vec2(0, body.getMass() * strength * 5), true);
+      } else if (hazard.kind === "wind") {
+        body.applyForceToCenter(Vec2(body.getMass() * strength * 6, 0), true);
+      }
+    }
+  });
+}
+
 function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   const telemetry = vehicle.telemetry;
+  const rules = vehicle.rules;
+  const gravity = rules.gravity;
+  const density = rules.airDensity;
+  const wind = windAcceleration(rules, vehicle.simTime, vehicle.x);
   telemetry.lift = 0;
   telemetry.drag = 0;
   telemetry.buoyancy = 0;
   telemetry.thrust = 0;
+  telemetry.propThrust = 0;
+  telemetry.rocketThrust = 0;
   telemetry.airspeed = Math.hypot(vehicle.vx, vehicle.vy);
+  telemetry.wind = wind;
+  applyHazards(vehicle);
 
   const activeBalloons = vehicle.balloons.filter(
     (part) => part.active && !part.destroyed && part.balloonBody && part.attached,
   );
+  const balloonLift = balloonBuoyancy(density, gravity, rules.buoyancy);
   for (const balloon of activeBalloons) {
     const balloonBody = balloon.balloonBody;
     if (!balloonBody) continue;
-    balloonBody.applyForceToCenter(Vec2(0, balloonBuoyancy()), true);
-    telemetry.buoyancy += balloonBuoyancy();
+    balloonBody.applyForceToCenter(Vec2(0, balloonLift), true);
+    telemetry.buoyancy += balloonLift;
     const air = balloonBody.getLinearVelocity();
-    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA);
+    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA, density);
     balloonBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
     telemetry.drag += Math.hypot(drag.x, drag.y);
   }
   for (const balloon of vehicle.balloons) {
-    if (balloon.active || !balloon.balloonBody) continue;
+    if (!balloon.balloonBody) continue;
     const air = balloon.balloonBody.getLinearVelocity();
-    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA);
+    const drag = quadraticDrag(air.x, air.y, BALLOON_DRAG_CDA, density);
     balloon.balloonBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
     telemetry.drag += Math.hypot(drag.x, drag.y);
   }
@@ -1296,8 +1597,9 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   for (const part of hull) {
     const body = part.body;
     if (!body) continue;
+    if (wind !== 0) body.applyForceToCenter(Vec2(wind * body.getMass(), 0), true);
     const air = body.getLinearVelocity();
-    const drag = quadraticDrag(air.x, air.y, dragCda);
+    const drag = quadraticDrag(air.x, air.y, dragCda, density);
     body.applyForceToCenter(Vec2(drag.x, drag.y), true);
     telemetry.drag += Math.hypot(drag.x, drag.y);
   }
@@ -1305,14 +1607,14 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   for (const wheel of vehicle.wheels) {
     if (!wheel.attached || !wheel.wheelBody) continue;
     const air = wheel.wheelBody.getLinearVelocity();
-    const drag = quadraticDrag(air.x, air.y, WHEEL_DRAG_CDA);
+    const drag = quadraticDrag(air.x, air.y, WHEEL_DRAG_CDA, density);
     wheel.wheelBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
     telemetry.drag += Math.hypot(drag.x, drag.y);
   }
 
   const rollingWheels = vehicle.groundWheels.size;
   if (rollingWheels > 0) {
-    const normalLoad = (vehicle.totalMass * GRAVITY) / rollingWheels;
+    const normalLoad = (vehicle.totalMass * gravity) / rollingWheels;
     for (const wheel of vehicle.groundWheels) {
       const body = wheel.wheelBody;
       if (!body || !wheel.attached) continue;
@@ -1331,11 +1633,10 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   for (const umbrella of vehicle.umbrellas) {
     if (!umbrella.active || !umbrella.attached || !umbrella.body) continue;
     const body = umbrella.body;
-    const point = body.getWorldPoint(Vec2(0, 0));
-    const air = body.getLinearVelocityFromWorldPoint(point);
-    const drag = quadraticDrag(air.x, air.y, UMBRELLA_DRAG_CDA);
-    body.applyForce(Vec2(drag.x, drag.y), point, true);
-    telemetry.drag += Math.hypot(drag.x, drag.y);
+    const air = body.getLinearVelocity();
+    const drag = quadraticDrag(0, air.y, UMBRELLA_DRAG_CDA, density);
+    applyBodyForce(vehicle, 0, drag.y);
+    telemetry.drag += Math.abs(drag.y);
   }
 
   if (rocketOn) {
@@ -1343,13 +1644,91 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
       if (!rocket.active || !rocket.attached || !rocket.body) continue;
       const body = rocket.body;
       const angle = body.getAngle() + (rocket.quarter * Math.PI) / 2;
-      const point = body.getWorldPoint(Vec2(0, 0));
-      body.applyForce(
-        Vec2(Math.cos(angle) * ROCKET_THRUST, Math.sin(angle) * ROCKET_THRUST),
-        point,
-        true,
-      );
+      applyBodyForce(vehicle, Math.cos(angle) * ROCKET_THRUST, Math.sin(angle) * ROCKET_THRUST);
       telemetry.thrust += ROCKET_THRUST;
+      telemetry.rocketThrust += ROCKET_THRUST;
+    }
+  }
+
+  const programThrust = Math.max(0, Math.min(1, vehicle.programThrust));
+  if (programThrust > 0) {
+    for (const part of vehicle.parts) {
+      if (!part.attached || part.destroyed || !part.active || !part.body) continue;
+      if (!isThrusterKind(part.kind) || part.kind === "rocket") continue;
+      const body = part.body;
+      const def = PARTS[part.kind];
+      const angle = body.getAngle() + (part.quarter * Math.PI) / 2;
+      let burned = 0;
+      let exhaust = 0;
+      if (part.kind === "booster") {
+        exhaust = BOOSTER_EXHAUST;
+        burned = burnFuel(
+          { fuel: part.fuel, capacity: part.fuelCapacity, type: "solid" },
+          def.burnRate ?? BOOSTER_BURN_RATE,
+          FIXED_DT,
+          programThrust,
+        ).burned;
+        part.fuel = Math.max(0, part.fuel - burned);
+      } else if (part.kind === "missile") {
+        exhaust = MISSILE_EXHAUST;
+        const own = burnFuel(
+          { fuel: part.fuel, capacity: part.fuelCapacity, type: "liquid" },
+          def.burnRate ?? MISSILE_BURN_RATE,
+          FIXED_DT,
+          programThrust,
+        ).burned;
+        part.fuel = Math.max(0, part.fuel - own);
+        const draw = (def.burnRate ?? MISSILE_BURN_RATE) * programThrust * FIXED_DT - own;
+        burned = own + (draw > 0 ? drainLiquid(vehicle, draw / FIXED_DT, FIXED_DT) : 0);
+      } else {
+        exhaust = JET_EXHAUST;
+        burned = drainLiquid(
+          vehicle,
+          (def.burnRate ?? JET_BURN_RATE) * programThrust,
+          FIXED_DT,
+        );
+      }
+      if (burned <= 0) continue;
+      syncPartMass(part);
+      const force = burnThrust(burned, FIXED_DT, exhaust);
+      applyBodyForce(vehicle, Math.cos(angle) * force, Math.sin(angle) * force);
+      telemetry.thrust += force;
+      telemetry.rocketThrust += force;
+    }
+  }
+  if (vehicle.programTurn !== 0 && vehicle.body.isDynamic()) {
+    vehicle.body.applyTorque(vehicle.programTurn * 9, true);
+  }
+
+  const propPower = new Map(vehicle.power.propellers.map((entry) => [entry.index, entry]));
+  const factor = airFactor(vehicle);
+  for (const part of vehicle.parts) {
+    if (!isPropulsorKind(part.kind) || !part.attached || part.destroyed || !part.body) continue;
+    if (!part.active) continue;
+    const body = part.body;
+    const def = PARTS[part.kind];
+    if (part.kind === "bioProp") {
+      const force = (def.freeThrust ?? 0) * factor;
+      const angle = body.getAngle() + (part.quarter * Math.PI) / 2;
+      applyBodyForce(vehicle, Math.cos(angle) * force, Math.sin(angle) * force);
+      telemetry.thrust += force;
+      telemetry.propThrust += force;
+      continue;
+    }
+    const prop = propPower.get(part.nodeId);
+    if (!prop?.driven) continue;
+    if (part.kind === "rotor") {
+      const force = (def.rotorThrust ?? 0) * prop.ratio * factor;
+      applyBodyForce(vehicle, 0, force);
+      body.applyTorque(-force * 0.018, true);
+      telemetry.thrust += force;
+      telemetry.propThrust += force;
+    } else {
+      const force = (def.propThrust ?? 0) * prop.ratio * factor;
+      const angle = body.getAngle() + (part.quarter * Math.PI) / 2;
+      applyBodyForce(vehicle, Math.cos(angle) * force, Math.sin(angle) * force);
+      telemetry.thrust += force;
+      telemetry.propThrust += force;
     }
   }
 
@@ -1411,6 +1790,26 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
       air.y,
       body.getAngle() + (wing.quarter * Math.PI) / 2 + WING_INCIDENCE,
       WING,
+      density,
+    );
+    body.applyForce(Vec2(surface.forceX, surface.forceY), point, true);
+    telemetry.lift += surface.lift;
+    telemetry.drag += surface.drag;
+    aoaSum += surface.aoa;
+    aoaCount++;
+  }
+
+  for (const part of vehicle.parts) {
+    if (part.kind !== "bioWing" || !part.active || !part.attached || !part.body) continue;
+    const body = part.body;
+    const point = body.getWorldPoint(Vec2(0, 0));
+    const air = body.getLinearVelocityFromWorldPoint(point);
+    const surface = airfoilForces(
+      air.x,
+      air.y,
+      body.getAngle() + (part.quarter * Math.PI) / 2 + WING_INCIDENCE * 1.4,
+      BIO_WING,
+      density,
     );
     body.applyForce(Vec2(surface.forceX, surface.forceY), point, true);
     telemetry.lift += surface.lift;
@@ -1429,6 +1828,7 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
       air.y,
       body.getAngle() + (tail.quarter * Math.PI) / 2,
       TAIL,
+      density,
     );
     body.applyForce(Vec2(surface.forceX, surface.forceY), point, true);
     telemetry.lift += surface.lift;
@@ -1438,9 +1838,9 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   telemetry.aoa = aoaCount ? aoaSum / aoaCount : 0;
   telemetry.wingCount = aoaCount;
   telemetry.balloonCount = activeBalloons.length;
-  telemetry.netBuoyancy = telemetry.buoyancy - activeBalloons.length * BALLOON_MASS * GRAVITY;
+  telemetry.netBuoyancy = telemetry.buoyancy - activeBalloons.length * BALLOON_MASS * gravity;
   telemetry.mass = vehicle.totalMass;
-  telemetry.twr = vehicle.totalMass > 0 ? telemetry.thrust / (vehicle.totalMass * GRAVITY) : 0;
+  telemetry.twr = vehicle.totalMass > 0 ? telemetry.thrust / (vehicle.totalMass * gravity) : 0;
   telemetry.driveTorque = vehicle.power.torque;
   telemetry.drivePower = vehicle.power.power;
   telemetry.topSpeed = vehicle.power.topSpeed;
@@ -1529,6 +1929,64 @@ function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
   }
 }
 
+function updateProgram(vehicle: Vehicle): void {
+  const ticks = advanceProgram(vehicle.program, FIXED_DT);
+  for (const tick of ticks) {
+    if (!tick.entered) continue;
+    if (tick.step.action === "stage") {
+      engageDetachers(vehicle, tick.step.target);
+      if (tick.step.target !== undefined) {
+        for (const part of vehicle.parts) {
+          if (part.group !== tick.step.target) continue;
+          if (isThrusterKind(part.kind) || isPropulsorKind(part.kind)) part.active = false;
+        }
+      }
+    } else if (tick.step.action === "detonate") {
+      triggerTnt(vehicle, tick.step.target);
+    }
+  }
+  const command = activeCommand(ticks);
+  vehicle.programThrust =
+    command?.step.action === "thrust" ? Math.max(0, Math.min(1, command.step.power ?? 1)) : 0;
+  vehicle.programTurn =
+    command?.step.action === "turn"
+      ? (command.step.direction ?? 1) * Math.max(0, Math.min(1, command.step.power ?? 0.6))
+      : 0;
+  vehicle.telemetry.programStep = vehicle.program.done ? -1 : vehicle.program.index;
+  vehicle.telemetry.programDone = vehicle.program.done;
+}
+
+function updateFuelPods(vehicle: Vehicle): void {
+  for (const pod of vehicle.scene.pods) {
+    if (pod.solid <= 0 && pod.liquid <= 0) continue;
+    if (!fuelPodReached(pod, vehicle.x, vehicle.y)) continue;
+    let transferred = 0;
+    for (const part of vehicle.parts) {
+      if (!part.attached || part.destroyed || !part.fuelType) continue;
+      const room = Math.max(0, part.fuelCapacity - part.fuel);
+      if (room <= 0) continue;
+      const supply = part.fuelType === "liquid" ? pod.liquid : pod.solid;
+      const amount = Math.min(room, supply);
+      if (amount <= 0) continue;
+      part.fuel += amount;
+      transferred += amount;
+      if (part.fuelType === "liquid") pod.liquid -= amount;
+      else pod.solid -= amount;
+      syncPartMass(part);
+    }
+    if (transferred > 0.01) {
+      vehicle.scene.events.push({
+        type: "refill",
+        x: pod.x,
+        y: pod.y ?? 0,
+        amount: transferred,
+      });
+      pod.solid = 0;
+      pod.liquid = 0;
+    }
+  }
+}
+
 export function stepVehicle(
   vehicle: Vehicle,
   _terrain: Terrain,
@@ -1540,6 +1998,8 @@ export function stepVehicle(
   let steps = 0;
   while (vehicle.accumulator >= FIXED_DT && steps < 5) {
     vehicle.simTime += FIXED_DT;
+    updateProgram(vehicle);
+    updateFuelPods(vehicle);
     applyForces(vehicle, throttle, rocketOn);
     applySpringForces(vehicle);
     vehicle.world.step(FIXED_DT, 8, 3);

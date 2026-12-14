@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LEVELS, type PlacedPart } from "../src/levels";
+import { LEVELS, chapterOfLevel, worldOfLevel, type PlacedPart } from "../src/levels";
 import {
   isDeviceKind,
   isEngineKind,
@@ -120,8 +120,9 @@ describe("structural materials", () => {
 describe("Sky Route", () => {
   const sky = LEVELS.find((level) => level.id === "sky-route")!;
 
-  test("sits in the sky zone with a mixed-material inventory", () => {
-    expect(sky.zone).toBe("cloud-steps");
+  test("sits in the Inferno chapter with a mixed-material inventory", () => {
+    expect(chapterOfLevel(sky).id).toBe("inferno");
+    expect(worldOfLevel(sky).id).toBe("hell");
     expect(sky.goalX).toBeGreaterThan(sky.spawnX);
     expect(sky.terrain.length).toBeGreaterThan(2);
     expect(sky.stars.length).toBe(3);

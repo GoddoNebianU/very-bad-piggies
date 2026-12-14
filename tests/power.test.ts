@@ -164,3 +164,39 @@ describe("measured engine differences", () => {
     expect(vehicle.power.driveForce).toBe(0);
   });
 });
+
+describe("propellers", () => {
+  test("an engine powers a top propeller and the propeller makes thrust", () => {
+    const parts: PlacedPart[] = [
+      { kind: "frame", col: 2, row: 2 },
+      { kind: "engine", col: 2, row: 2 },
+      { kind: "propeller", col: 2, row: 1 },
+    ];
+    const power = analyzeBuild(parts);
+    expect(power.propellersDriven).toBe(1);
+    expect(power.propThrust).toBeGreaterThan(0);
+    const vehicle = assembleVehicle(parts, flat(), 1.4);
+    for (let step = 0; step < 30; step++) stepVehicle(vehicle, flat(), 1, false, 1 / 60);
+    expect(vehicle.telemetry.propThrust).toBeGreaterThan(0);
+  });
+
+  test("a rotor lifts and a bio propeller works without an engine", () => {
+    const rotor = analyzeBuild([
+      { kind: "frame", col: 2, row: 2 },
+      { kind: "engineBig", col: 2, row: 2 },
+      { kind: "rotor", col: 2, row: 1 },
+    ]);
+    expect(rotor.propellersDriven).toBe(1);
+    expect(rotor.propThrust).toBeGreaterThan(0);
+    const bio = assembleVehicle(
+      [
+        { kind: "frame", col: 2, row: 2 },
+        { kind: "bioProp", col: 2, row: 1 },
+      ],
+      flat(),
+      1.4,
+    );
+    for (let step = 0; step < 30; step++) stepVehicle(bio, flat(), 1, false, 1 / 60);
+    expect(bio.telemetry.propThrust).toBeGreaterThan(0);
+  });
+});

@@ -14,6 +14,7 @@ import {
   isDriveEngine,
   isEngineKind,
   isPowerConductor,
+  isPropulsorKind,
   isStructureKind,
   isWheelKind,
   PARTS,
@@ -39,6 +40,24 @@ export interface PowerLink {
 export interface WheelMount {
   index: number;
   mounts: number[];
+}
+
+export interface PropMount {
+  index: number;
+  mounts: number[];
+}
+
+export interface PropPower {
+  index: number;
+  driven: boolean;
+  /** Mechanical power delivered to this propulsor, W. */
+  power: number;
+  /** Delivered power divided by its rated power, 0..1. */
+  ratio: number;
+  pathEfficiency: number;
+  /** Thrust at the delivered power, N. */
+  thrust: number;
+  mountIndex: number | null;
 }
 
 export interface PowerSource {
@@ -88,6 +107,10 @@ export interface PowerAnalysis {
   blockedWheels: number;
   hasDrive: boolean;
   engineWithoutDrive: boolean;
+  propellers: PropPower[];
+  propPower: number;
+  propThrust: number;
+  propellersDriven: number;
 }
 
 /** Engine declarations live in PARTS; the pig is the fallback power source. */
@@ -162,6 +185,23 @@ export const buildLinks = (parts: PowerPart[]): PowerLink[] => {
   return links;
 };
 
+export const buildPropMounts = (
+  parts: PowerPart[],
+  isMounted: (index: number) => boolean = () => true,
+): PropMount[] => {
+  const mounts: PropMount[] = [];
+  parts.forEach((part, index) => {
+    if (!isPropulsorKind(part.kind) || part.kind === "bioProp" || !isMounted(index)) return;
+    const cells: number[] = [];
+    for (const [dx, dy] of SPRING_ENDS) {
+      const conductor = conductorAt(parts, part.col + dx, part.row + dy);
+      if (conductor !== null) cells.push(conductor);
+    }
+    mounts.push({ index, mounts: cells });
+  });
+  return mounts;
+};
+
 export const buildWheelMounts = (
   parts: PowerPart[],
   isMounted: (index: number) => boolean = () => true,
@@ -213,6 +253,7 @@ export function analyzePower(
   mounts: WheelMount[],
   seatIndex: number,
   sourceActive: (index: number) => boolean = () => true,
+  propMounts: PropMount[] = [],
 ): PowerAnalysis {
   const driveEngines = parts
     .map((part, index) => ({ part, index }))
@@ -347,13 +388,83 @@ export function analyzePower(
         sum +
         (part.kind === "balloon"
           ? BALLOON_ENVELOPE_MASS + BALLOON_HELIUM_MASS
-          : PARTS[part.kind].mass),
+          : PARTS[part.kind].mass + (PARTS[part.kind].fuelCapacity ?? 0)),
       0,
     ),
   );
   const blockedWheels = wheelRows.filter(
     (row, index) => row.driveRatio > 0 && !wheels[index].driven,
   ).length;
+
+  const engineSources = sources.filter((source) => source.kind !== "pig");
+  const propRows: Array<{
+    index: number;
+    mountIndex: number | null;
+    paths: PathReach[];
+    key: string;
+    ratedPower: number;
+    ratedThrust: number;
+  }> = [];
+  for (const mount of propMounts) {
+    const part = parts[mount.index];
+    if (!isPropulsorKind(part.kind) || part.kind === "bioProp") continue;
+    let best: { mountIndex: number | null; paths: PathReach[]; score: number } = {
+      mountIndex: null,
+      paths: [],
+      score: 0,
+    };
+    for (const candidate of mount.mounts) {
+      const paths: PathReach[] = [];
+      let score = 0;
+      for (const source of engineSources) {
+        const efficiency = reach.get(source.node)?.[candidate] ?? 0;
+        if (efficiency <= 0) continue;
+        paths.push({ source, efficiency });
+        score += source.power * efficiency;
+      }
+      if (score > best.score) best = { mountIndex: candidate, paths, score };
+    }
+    const key = best.paths
+      .map((path) => path.source.node)
+      .sort((a, b) => a - b)
+      .join(".");
+    propRows.push({
+      index: mount.index,
+      mountIndex: best.mountIndex,
+      paths: best.paths,
+      key,
+      ratedPower: PARTS[part.kind].propRatedPower ?? 1,
+      ratedThrust: PARTS[part.kind].propThrust ?? PARTS[part.kind].rotorThrust ?? 0,
+    });
+  }
+  const propGroups = new Map<string, number>();
+  for (const row of propRows) {
+    if (!row.paths.length) continue;
+    propGroups.set(row.key, (propGroups.get(row.key) ?? 0) + 1);
+  }
+  const propellers: PropPower[] = propRows.map((row) => {
+    const group = row.paths.length ? propGroups.get(row.key) ?? 1 : 1;
+    let sourcePower = 0;
+    let weighted = 0;
+    for (const path of row.paths) {
+      sourcePower += path.source.power * path.efficiency;
+      weighted += path.source.power * path.efficiency * path.efficiency;
+    }
+    const power = sourcePower / group;
+    const ratio = Math.max(0, Math.min(1, power / Math.max(1, row.ratedPower)));
+    return {
+      index: row.index,
+      driven: row.paths.length > 0,
+      power,
+      ratio,
+      pathEfficiency: sourcePower > 0 ? weighted / sourcePower : 0,
+      thrust: row.ratedThrust * ratio,
+      mountIndex: row.mountIndex,
+    };
+  });
+  const propPower = propellers.reduce((sum, prop) => sum + prop.power, 0);
+  const propThrust = propellers.reduce((sum, prop) => sum + prop.thrust, 0);
+
   return {
     mass,
     sourceKind: sources.length ? (sources[0].kind === "pig" ? "pig" : "engine") : "none",
@@ -371,13 +482,24 @@ export function analyzePower(
     blockedWheels,
     hasDrive: driven.length > 0,
     engineWithoutDrive: driveEngines.length > 0 && driven.length === 0,
+    propellers,
+    propPower,
+    propThrust,
+    propellersDriven: propellers.filter((prop) => prop.driven).length,
   };
 }
 
 export function analyzeBuild(parts: PlacedPart[]): PowerAnalysis {
   const model = toPowerParts(parts);
   const seat = findSeatIndex(parts);
-  return analyzePower(model, buildLinks(model), buildWheelMounts(model), seat);
+  return analyzePower(
+    model,
+    buildLinks(model),
+    buildWheelMounts(model),
+    seat,
+    () => true,
+    buildPropMounts(model),
+  );
 }
 
 /** Runtime network from the welds that are still intact. */
@@ -387,6 +509,7 @@ export function analyzeRuntime(
   mounts: WheelMount[],
   seatIndex: number,
   sourceActive: (index: number) => boolean = () => true,
+  propMounts: PropMount[] = [],
 ): PowerAnalysis {
   const links: PowerLink[] = [];
   for (const weld of liveWelds) {
@@ -403,5 +526,5 @@ export function analyzeRuntime(
       a.kind === "spring" || b.kind === "spring" ? SPRING_LINK_EFFICIENCY : 1;
     links.push({ a: weld.a, b: weld.b, efficiency });
   }
-  return analyzePower(parts, links, mounts, seatIndex, sourceActive);
+  return analyzePower(parts, links, mounts, seatIndex, sourceActive, propMounts);
 }

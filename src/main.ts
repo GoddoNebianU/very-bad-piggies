@@ -1,16 +1,27 @@
 import { GRAVITY, ROCKET_THRUST, balloonNetLift } from "./aero";
 import { GameAudio } from "./audio";
 import { mountIssue, placementIssue } from "./build-rules";
+import { panCamera, resetCamera, rotateCamera, zoomCamera } from "./camera";
+import {
+  adjustDuration,
+  cycleAction,
+  normalizeProgram,
+  type ProgramStep,
+} from "./program";
+import { groupCounts, groupHue, toggleGroup } from "./groups";
+import { normalizeGroup } from "./groups";
 import { applyStaticI18n, getLocale, setLocale, t, type Locale, type StringKey } from "./i18n";
 import {
   AVAILABLE_PARTS,
+  CHAPTERS,
+  CHAPTER_LEVELS,
   FOCUS_KEYS,
   GRID_COLS,
   GRID_ROWS,
   LEVELS,
-  ZONES,
-  ZONE_LEVELS,
+  chapterOfLevel,
   isLevelUnlocked,
+  worldOfLevel,
   type Level,
   type PlacedPart,
   type StarGoal,
@@ -19,8 +30,11 @@ import {
   CATEGORY_LABEL,
   CATEGORY_ORDER,
   isDeviceKind,
+  isEdgeMountedKind,
   isEngineKind,
+  isPropulsorKind,
   isStructureKind,
+  isThrusterKind,
   isTopMountedKind,
   isWheelKind,
   PARTS,
@@ -44,6 +58,7 @@ import {
   stepVehicle,
   triggerTnt,
   vehiclePoint,
+  vehicleSceneEvents,
   type Vehicle,
 } from "./physics";
 import {
@@ -79,6 +94,7 @@ interface RunState {
 const STORAGE_PROGRESS = "piggies-workshop/progress/v1";
 const STORAGE_SOUND = "piggies-workshop/sound/v1";
 const STORAGE_BUILDS = "piggies-workshop/builds/v1";
+const STORAGE_PROGRAMS = "piggies-workshop/programs/v1";
 
 const byId = <T extends Element = HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -101,6 +117,7 @@ const menuBtn = byId<HTMLButtonElement>("menuBtn");
 const hud = byId<HTMLElement>("hud");
 const hudNum = byId<HTMLElement>("hudNum");
 const hudName = byId<HTMLElement>("hudName");
+const hudWorld = byId<HTMLElement>("hudWorld");
 const hudGoal = byId<HTMLElement>("hudGoal");
 const hudStars = byId<HTMLElement>("hudStars");
 const hudTimer = byId<HTMLElement>("hudTimer");
@@ -140,6 +157,18 @@ const coach = byId<HTMLDetailsElement>("coach");
 const coachHint = byId<HTMLElement>("coachHint");
 const coachList = byId<HTMLElement>("coachList");
 const partSheet = byId<HTMLElement>("partSheet");
+const buildGroups = byId<HTMLElement>("buildGroups");
+const programPanel = byId<HTMLDetailsElement>("programPanel");
+const programSteps = byId<HTMLElement>("programSteps");
+const programSummary = byId<HTMLElement>("programSummary");
+const programAdd = byId<HTMLButtonElement>("programAdd");
+const programClear = byId<HTMLButtonElement>("programClear");
+const runGroups = byId<HTMLElement>("runGroups");
+const camZoomIn = byId<HTMLButtonElement>("camZoomIn");
+const camZoomOut = byId<HTMLButtonElement>("camZoomOut");
+const camRotL = byId<HTMLButtonElement>("camRotL");
+const camRotR = byId<HTMLButtonElement>("camRotR");
+const camReset = byId<HTMLButtonElement>("camReset");
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 let reducedMotion = motionQuery.matches;
@@ -191,6 +220,8 @@ const sanitizeBuild = (value: unknown): PlacedPart[] => {
     const part: PlacedPart = { kind: raw.kind, col, row };
     const rot = Number(raw.rot ?? 0);
     if (Number.isInteger(rot)) part.rot = ((rot % 4) + 4) % 4;
+    const group = normalizeGroup(raw.group);
+    if (group !== undefined) part.group = group;
     if (raw.kind === "rope") {
       const linkCol = Number(raw.linkCol);
       const linkRow = Number(raw.linkRow);
@@ -228,6 +259,32 @@ const persistBuilds = () => {
   }
 };
 
+const loadPrograms = (): Map<string, ProgramStep[]> => {
+  const map = new Map<string, ProgramStep[]>();
+  try {
+    const raw = localStorage.getItem(STORAGE_PROGRAMS);
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return map;
+    for (const entry of LEVELS) {
+      const saved = (parsed as Record<string, unknown>)[entry.id];
+      if (saved === undefined) continue;
+      map.set(entry.id, Array.isArray(saved) && saved.length === 0 ? [] : normalizeProgram(saved));
+    }
+  } catch {
+    return new Map();
+  }
+  return map;
+};
+
+const persistPrograms = () => {
+  try {
+    localStorage.setItem(STORAGE_PROGRAMS, JSON.stringify(Object.fromEntries(programs)));
+  } catch {
+    // storage can be unavailable in private modes; the program still lives for this session
+  }
+};
+
 let progress = loadProgress();
 let soundEnabled = loadSound();
 const audio = new GameAudio(soundEnabled);
@@ -238,14 +295,21 @@ let level: Level = LEVELS[0];
 let terrain = new Terrain(level.terrain);
 let parts: PlacedPart[] = [];
 const builds = loadBuilds();
+const programs = loadPrograms();
+const programFor = (entry: Level): ProgramStep[] =>
+  (programs.get(entry.id) ?? entry.program ?? []).map((step) => ({ ...step }));
+let program: ProgramStep[] = programFor(LEVELS[0]);
 let selected: PartKind | null = null;
 let activeCategory: PartCategory = "structure";
 let placementRot = 0;
 let hover: { col: number; row: number } | null = null;
 let ropeAnchor: { col: number; row: number } | null = null;
+let groupPaint: number | null = null;
 let vehicle: Vehicle | null = null;
 let run: RunState | null = null;
-let camera = { x: 3, y: 1 };
+let camera = { x: 3, y: 1, zoom: 1, rot: 0 };
+let manualCameraUntil = 0;
+let dragging: { x: number; y: number } | null = null;
 let insets: Insets = { top: 150, bottom: 180 };
 let viewport = { w: window.innerWidth, h: window.innerHeight };
 let buttonDrive = 0;
@@ -278,7 +342,9 @@ const wheelAt = (cell: { col: number; row: number }) =>
   parts.find((part) => isWheelKind(part.kind) && part.col === cell.col && part.row === cell.row);
 
 const rocketAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => part.kind === "rocket" && part.col === cell.col && part.row === cell.row);
+  parts.find(
+    (part) => isEdgeMountedKind(part.kind) && part.col === cell.col && part.row === cell.row,
+  );
 
 const edgeGearAt = (cell: { col: number; row: number }) =>
   parts.find(
@@ -559,8 +625,8 @@ const renderLevelDeck = () => {
       ? t("menu.deckNoteComplete")
       : `${t("menu.deckNote")} · ${t("menu.campaignStars", { got: totalGot, max: totalMax })}`;
   }
-  levelDeck.innerHTML = ZONES.map((zone, zoneIndex) => {
-    const entries = ZONE_LEVELS(zone.id);
+  levelDeck.innerHTML = CHAPTERS.map((chapter, chapterIndex) => {
+    const entries = CHAPTER_LEVELS(chapter.id);
     const zoneGot = entries.reduce((sum, { level: entry }) => sum + (progress[entry.id] ?? 0), 0);
     const cards = entries
       .map(({ level: entry, index }) => {
@@ -597,15 +663,15 @@ const renderLevelDeck = () => {
         </button>`;
       })
       .join("");
-    return `<section class="zone-block zone-${zone.id}" aria-label="${t("zone.aria", { name: t(zone.nameKey), blurb: t(zone.blurbKey) })}">
+    return `<section class="zone-block zone-${chapter.id}" aria-label="${t("chapter.aria", { name: t(chapter.nameKey), blurb: t(chapter.blurbKey) })}">
       <div class="zone-head">
         <div class="zone-copy">
-          <span class="zone-index">${t("zone.index", { n: zoneIndex + 1 })}</span>
-          <h3 class="zone-name">${t(zone.nameKey)}</h3>
-          <p class="zone-blurb">${t(zone.blurbKey)}</p>
-          <span class="zone-badge">${t(zone.badgeKey)}</span>
+          <span class="zone-index">${t("chapter.index", { n: chapterIndex + 1 })}</span>
+          <h3 class="zone-name">${t(chapter.nameKey)}</h3>
+          <p class="zone-blurb">${t(chapter.blurbKey)}</p>
+          <span class="zone-badge">${t(chapter.badgeKey)}</span>
         </div>
-        <span class="zone-stars">${t("zone.stars", { got: zoneGot, max: entries.length * 3 })}</span>
+        <span class="zone-stars">${t("chapter.stars", { got: zoneGot, max: entries.length * 3 })}</span>
       </div>
       <div class="zone-track">${cards}</div>
     </section>`;
@@ -616,20 +682,30 @@ const runGoalLine = (): string => {
   if (!run) return level.goals.map(goalLabel).join(" · ");
   const collected = run.stars.filter((star) => star.collected).length;
   const third = level.goals.find((goal) => goal.kind !== "finish" && goal.kind !== "crates");
-  if (!third) return t("hud.starsCollected", { got: collected });
+  const fuel =
+    vehicle && (vehicle.telemetry.fuelLiquidCapacity > 0 || vehicle.telemetry.fuelSolidCapacity > 0)
+      ? ` · ${t("hud.fuel", {
+          liquid: vehicle.telemetry.fuelLiquid.toFixed(1),
+          solid: vehicle.telemetry.fuelSolid.toFixed(1),
+        })}`
+      : "";
+  if (!third) return `${t("hud.starsCollected", { got: collected })}${fuel}`;
   if (third.kind === "time") {
-    return t("hud.runGoals", {
+    return `${t("hud.runGoals", {
       got: collected,
       time: formatTime(run.time),
       par: formatTime(third.value ?? 0),
-    });
+    })}${fuel}`;
   }
-  return t("hud.runGoalsBuild", { got: collected, goal: goalLabel(third) });
+  return `${t("hud.runGoalsBuild", { got: collected, goal: goalLabel(third) })}${fuel}`;
 };
 
 const updateHudBase = () => {
   hudNum.textContent = String(levelIndex + 1).padStart(2, "0");
   hudName.textContent = t(level.nameKey);
+  const chapter = chapterOfLevel(level);
+  hudWorld.textContent = t(chapter.nameKey);
+  hudName.title = `${t(worldOfLevel(level).labelKey)} · ${t(chapter.nameKey)}`;
   const best = progress[level.id] ?? 0;
   hudTimer.hidden = mode !== "run";
   if (mode === "run" && run) {
@@ -750,6 +826,7 @@ const syncRunControls = () => {
   restartBtn.disabled = !run;
   workshopBtn.disabled = !run;
   renderPartsPanel();
+  renderGroups();
 };
 
 const updateRotateButton = () => {
@@ -803,6 +880,16 @@ const partInfoChips = (kind: PartKind): string[] => {
     if (def.freeSpeed) chips.push(t("partInfo.gear", { speed: (def.freeSpeed * 0.3).toFixed(1) }));
   }
   if (kind === "rocket") chips.push(t("partInfo.thrust", { thrust: ROCKET_THRUST }));
+  if (kind === "tankLiquid") chips.push(t("partInfo.liquid", { fuel: 3.2 }));
+  if (kind === "jet" || kind === "booster" || kind === "missile") {
+    chips.push(t("partInfo.thrust", { thrust: def.thrust ?? 0 }));
+    if (def.burnRate) chips.push(t("partInfo.burn", { rate: def.burnRate }));
+  }
+  if (kind === "propeller" || kind === "rotor") {
+    chips.push(t("partInfo.propPower", { power: def.propRatedPower ?? 0 }));
+    chips.push(t("partInfo.thrust", { thrust: def.propThrust ?? def.rotorThrust ?? 0 }));
+  }
+  if (kind === "bioProp") chips.push(t("partInfo.thrust", { thrust: def.freeThrust ?? 0 }));
   if (kind === "balloon") {
     chips.push(t("partInfo.lift", { lift: (balloonNetLift() / GRAVITY).toFixed(1) }));
   }
@@ -827,6 +914,85 @@ const renderPartInfo = () => {
 const renderCoach = () => {
   coachHint.textContent = t(level.hintKey);
   coachList.innerHTML = level.tutorial.map((key) => `<li>${t(key)}</li>`).join("");
+};
+
+const programActionLabel = (step: ProgramStep): string =>
+  t(`program.${step.action}` as StringKey);
+
+const programStepLabel = (step: ProgramStep): string => {
+  if (step.action === "stage" || step.action === "detonate") {
+    return `${programActionLabel(step)} ${step.target ? t("program.group", { value: step.target }) : ""}`.trim();
+  }
+  const seconds = t("program.seconds", { value: step.duration.toFixed(1) });
+  return `${programActionLabel(step)} ${seconds}`;
+};
+
+const saveProgram = () => {
+  programs.set(level.id, program.map((step) => ({ ...step })));
+  persistPrograms();
+};
+
+const renderProgram = () => {
+  programSummary.textContent = `${program.length}`;
+  programSteps.innerHTML = program
+    .map(
+      (step, index) => `<div class="program-step">
+        <button class="program-action" type="button" data-step-action="${index}" aria-label="${t("program.stepAria", {
+          n: index + 1,
+          action: programStepLabel(step),
+          seconds: step.duration.toFixed(1),
+        })}">${programStepLabel(step)}</button>
+        <button class="program-nudge" type="button" data-step-minus="${index}" aria-label="−0.1 s">−</button>
+        <button class="program-nudge" type="button" data-step-plus="${index}" aria-label="+0.1 s">+</button>
+        ${step.action === "stage" || step.action === "detonate" ? `<button class="program-nudge" type="button" data-step-target="${index}" aria-label="${t("group.title")}">G${step.target ?? 1}</button>` : ""}
+        <button class="program-nudge" type="button" data-step-remove="${index}" aria-label="Remove">×</button>
+      </div>`,
+    )
+    .join("");
+};
+
+const renderGroups = () => {
+  const counts = groupCounts(parts);
+  buildGroups.innerHTML = Array.from({ length: 6 }, (_, index) => {
+    const group = index + 1;
+    return `<button class="group-chip${groupPaint === group ? " is-painting" : ""}" type="button" data-build-group="${group}" aria-pressed="${groupPaint === group}" aria-label="${t("group.aria", { n: group, count: counts[index] })}">
+      <span class="group-dot" style="background: hsl(${groupHue(group)} 62% 46%)" aria-hidden="true"></span>${group}
+    </button>`;
+  }).join("");
+  const runCounts = vehicle ? groupCounts(vehicle.parts) : [0, 0, 0, 0, 0, 0];
+  runGroups.innerHTML = Array.from({ length: 6 }, (_, index) => {
+    const group = index + 1;
+    const on = vehicle
+      ? vehicle.parts.some((part) => part.group === group && part.active && !part.destroyed)
+      : false;
+    return `<button class="group-chip group-chip-run${on ? " is-on" : ""}" type="button" data-run-group="${group}" aria-label="${t("group.aria", { n: group, count: runCounts[index] })}" ${runCounts[index] ? "" : "disabled"}>
+      <span class="group-dot" style="background: hsl(${groupHue(group)} 62% 46%)" aria-hidden="true"></span>${group}
+    </button>`;
+  }).join("");
+};
+
+const activateGroup = (group: number) => {
+  if (!vehicle || !run) return;
+  const changed = toggleGroup(vehicle.parts, group);
+  if (changed) {
+    syncRunControls();
+    announce(t("toast.group", { n: group, state: t("group.title") }));
+    audio.click();
+  }
+};
+
+const setProgramStep = (index: number, next: ProgramStep) => {
+  if (!program[index]) return;
+  program[index] = next;
+  saveProgram();
+  renderProgram();
+};
+
+const setGroupPaint = (group: number) => {
+  groupPaint = groupPaint === group ? null : group;
+  renderGroups();
+  announce(t("group.painted", { n: group, count: groupCounts(parts)[group - 1] }));
+  audio.click();
 };
 
 const renderStats = () => {
@@ -884,6 +1050,8 @@ const renderInventory = () => {
   updateRotateButton();
   renderPartInfo();
   renderStats();
+  renderGroups();
+  renderProgram();
 };
 
 const updateBuildTip = () => {
@@ -912,6 +1080,22 @@ const updateBuildTip = () => {
   }
   if (kind === "rocket") {
     buildTip.textContent = t("build.tipRocket", { deg });
+    return;
+  }
+  if (kind === "tankLiquid") {
+    buildTip.textContent = t("build.tipTank");
+    return;
+  }
+  if (kind === "jet" || kind === "booster" || kind === "missile") {
+    buildTip.textContent = t("build.tipThruster", { name: partName(kind), deg });
+    return;
+  }
+  if (kind === "propeller" || kind === "rotor" || kind === "bioProp") {
+    buildTip.textContent = t("build.tipPropulsor", { name: partName(kind), deg });
+    return;
+  }
+  if (kind === "bioWing") {
+    buildTip.textContent = t("build.tipBioWing");
     return;
   }
   if (kind === "balloon") {
@@ -967,6 +1151,7 @@ const syncModeDom = () => {
   menuScreen.hidden = mode !== "menu";
   hud.hidden = mode === "menu";
   buildDock.hidden = mode !== "build";
+  programPanel.hidden = mode !== "build";
   runDock.hidden = mode !== "run";
   progressEl.hidden = mode !== "run";
   menuBtn.hidden = mode === "menu";
@@ -1045,6 +1230,9 @@ const loadLevel = (index: number) => {
   levelIndex = nextIndex;
   level = LEVELS[nextIndex];
   terrain = new Terrain(level.terrain);
+  program = programFor(level);
+  groupPaint = null;
+  programPanel.open = false;
   const saved = normalizeBuild(builds.get(level.id) ?? []);
   const counts = new Map<PartKind, number>();
   parts = saved.filter((part) => {
@@ -1060,7 +1248,8 @@ const loadLevel = (index: number) => {
   hover = { col: 3, row: 2 };
   vehicle = null;
   run = null;
-  camera = { x: level.spawnX + 4, y: terrain.height(level.spawnX) + 0.8 };
+  camera = { x: level.spawnX + 4, y: terrain.height(level.spawnX) + 0.8, zoom: 1, rot: 0 };
+  manualCameraUntil = 0;
   if (resultDialog.open) resultDialog.close();
   setMode("build");
   renderLevelDeck();
@@ -1123,11 +1312,13 @@ const validateBuild = (): boolean => {
       return false;
     }
   }
-  const hasRocket = parts.some((part) => part.kind === "rocket");
+  const hasThruster = parts.some(
+    (part) => isThrusterKind(part.kind) || isPropulsorKind(part.kind),
+  );
   const driveWheels = parts.filter(
     (part) => isWheelKind(part.kind) && wheelDriveRatio(part.kind) > 0,
   ).length;
-  if (!hasRocket && driveWheels === 0) {
+  if (!hasThruster && driveWheels === 0) {
     toast(t("toast.immobile"));
     return false;
   }
@@ -1143,12 +1334,19 @@ const makeStars = (): WorldStar[] =>
 
 const launch = () => {
   if (!validateBuild()) return;
+  programPanel.open = false;
   setPartsPanel(false);
   saveBuild();
   buttonDrive = 0;
   keyDrive = 0;
   updateDriveVisual();
-  vehicle = assembleVehicle(parts, terrain, level.spawnX);
+  vehicle = assembleVehicle(parts, terrain, level.spawnX, {
+    world: worldOfLevel(level),
+    hazards: level.hazards,
+    fuelPods: level.fuelPods,
+    program,
+  });
+  manualCameraUntil = 0;
   run = {
     time: 0,
     stars: makeStars(),
@@ -1168,6 +1366,8 @@ const launch = () => {
   camera = {
     x: Math.min(level.goalX + 3, level.spawnX + 4),
     y: terrain.height(level.spawnX) + 0.8,
+    zoom: 1,
+    rot: 0,
   };
   lastStarKey = "";
   toastEl.classList.remove("is-visible");
@@ -1309,6 +1509,7 @@ const updateParticles = (dt: number) => {
 
 const updateCamera = (dt: number) => {
   if (!vehicle) return;
+  if (clock < manualCameraUntil) return;
   const targetX = Math.max(
     level.spawnX + 3,
     Math.min(level.goalX + 3, vehicle.x + Math.max(-1.5, Math.min(3.2, vehicle.vx * 0.4))),
@@ -1535,6 +1736,33 @@ const updateRun = (dt: number) => {
       run.rocketOn = false;
     }
     stepVehicle(vehicle, terrain, throttle, run.rocketOn, dt);
+    for (const sceneEvent of vehicleSceneEvents(vehicle)) {
+      if (sceneEvent.type === "volcano") {
+        toast(t("toast.volcano"));
+        audio.rocket();
+        for (let index = 0; index < 22; index++) {
+          addParticle({
+            x: sceneEvent.x + (Math.random() - 0.5) * 3,
+            y: sceneEvent.y + 1 + Math.random() * 3,
+            vx: (Math.random() - 0.5) * 10,
+            vy: 4 + Math.random() * 9,
+            life: 0.8 + Math.random() * 0.9,
+            maxLife: 1.7,
+            size: 0.1 + Math.random() * 0.18,
+            color: index % 2 === 0 ? "rgba(224, 86, 42, ALPHA)" : "rgba(255, 196, 92, ALPHA)",
+            kind: "spark",
+            angle: Math.random() * Math.PI,
+            spin: (Math.random() - 0.5) * 8,
+          });
+        }
+      } else if (sceneEvent.type === "refill") {
+        toast(t("toast.refill", { amount: (sceneEvent.amount ?? 0).toFixed(1) }));
+        audio.star();
+        sparkleAt(sceneEvent.x, sceneEvent.y + 0.8);
+      } else if (sceneEvent.type === "lava") {
+        sparkleAt(sceneEvent.x, sceneEvent.y);
+      }
+    }
     collectStars();
     emitRunParticles(dt);
     if (vehicle.engines.some((engine) => engine.active)) {
@@ -1649,6 +1877,7 @@ const addPart = (
       col: cell.col,
       row: cell.row,
       rot: isWheelKind(kind) || kind === "rope" ? 0 : placementRot,
+      ...(groupPaint !== null ? { group: groupPaint } : {}),
       ...(link ? { linkCol: link.col, linkRow: link.row } : {}),
     },
   ];
@@ -1765,7 +1994,13 @@ const placeAt = (cell: { col: number; row: number }) => {
     return;
   }
 
-  if (isWheelKind(kind) || kind === "rocket" || kind === "tnt" || kind === "spring" || kind === "detacher") {
+  if (
+    isWheelKind(kind) ||
+    isEdgeMountedKind(kind) ||
+    kind === "tnt" ||
+    kind === "spring" ||
+    kind === "detacher"
+  ) {
     if (wheel || rocket || gear || top) {
       removePart(wheel ?? rocket ?? gear ?? top!);
       return;
@@ -1925,6 +2160,99 @@ partsList.addEventListener("click", (event) => {
   partsList.querySelector<HTMLButtonElement>(`button[data-part-index="${index}"]`)?.focus({ preventScroll: true });
 });
 
+programSteps.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  const actionButton = target.closest<HTMLButtonElement>("button[data-step-action]");
+  if (actionButton) {
+    const index = Number(actionButton.dataset.stepAction);
+    const step = program[index];
+    if (step) setProgramStep(index, cycleAction(step));
+    return;
+  }
+  const minus = target.closest<HTMLButtonElement>("button[data-step-minus]");
+  if (minus) {
+    const index = Number(minus.dataset.stepMinus);
+    const step = program[index];
+    if (step) setProgramStep(index, adjustDuration(step, -0.1));
+    return;
+  }
+  const plus = target.closest<HTMLButtonElement>("button[data-step-plus]");
+  if (plus) {
+    const index = Number(plus.dataset.stepPlus);
+    const step = program[index];
+    if (step) setProgramStep(index, adjustDuration(step, 0.1));
+    return;
+  }
+  const targetButton = target.closest<HTMLButtonElement>("button[data-step-target]");
+  if (targetButton) {
+    const index = Number(targetButton.dataset.stepTarget);
+    const step = program[index];
+    if (step) {
+      const targetGroup = ((step.target ?? 0) % 6) + 1;
+      setProgramStep(index, { ...step, target: targetGroup });
+    }
+    return;
+  }
+  const remove = target.closest<HTMLButtonElement>("button[data-step-remove]");
+  if (remove) {
+    const index = Number(remove.dataset.stepRemove);
+    program.splice(index, 1);
+    saveProgram();
+    renderProgram();
+  }
+});
+
+programAdd.addEventListener("click", () => {
+  program.push({ action: "thrust", duration: 1, power: 1 });
+  saveProgram();
+  renderProgram();
+  audio.click();
+});
+
+programClear.addEventListener("click", () => {
+  program = [];
+  saveProgram();
+  renderProgram();
+  audio.click();
+});
+
+buildGroups.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-build-group]");
+  if (!button) return;
+  setGroupPaint(Number(button.dataset.buildGroup));
+  canvas.focus({ preventScroll: true });
+});
+
+runGroups.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-run-group]");
+  if (!button || button.disabled) return;
+  activateGroup(Number(button.dataset.runGroup));
+  canvas.focus({ preventScroll: true });
+});
+
+camZoomIn.addEventListener("click", () => {
+  zoomCamera(camera, 1.15);
+  manualCameraUntil = clock + 5;
+});
+camZoomOut.addEventListener("click", () => {
+  zoomCamera(camera, 0.87);
+  manualCameraUntil = clock + 5;
+});
+camRotL.addEventListener("click", () => {
+  rotateCamera(camera, -Math.PI / 12);
+  manualCameraUntil = clock + 5;
+});
+camRotR.addEventListener("click", () => {
+  rotateCamera(camera, Math.PI / 12);
+  manualCameraUntil = clock + 5;
+});
+camReset.addEventListener("click", () => {
+  if (!vehicle) return;
+  resetCamera(camera, vehicle.x, vehicle.y + 0.8);
+  manualCameraUntil = 0;
+  announce(t("camera.reset"));
+});
+
 inventory.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-kind]");
   if (!button || button.disabled) return;
@@ -1988,6 +2316,18 @@ resultDialog.addEventListener("click", (event) => {
 });
 
 canvas.addEventListener("pointermove", (event) => {
+  if (mode === "run" && dragging) {
+    const pixelsPerMeter = viewport.w < 640 ? 42 : 52;
+    panCamera(
+      camera,
+      event.clientX - dragging.x,
+      event.clientY - dragging.y,
+      pixelsPerMeter,
+    );
+    dragging = { x: event.clientX, y: event.clientY };
+    manualCameraUntil = clock + 5;
+    return;
+  }
   if (mode !== "build") return;
   const rect = canvas.getBoundingClientRect();
   hover = cellAt(
@@ -2002,6 +2342,13 @@ canvas.addEventListener("pointerleave", () => {
 });
 
 canvas.addEventListener("pointerdown", (event) => {
+  if (mode === "run") {
+    event.preventDefault();
+    dragging = { x: event.clientX, y: event.clientY };
+    manualCameraUntil = clock + 5;
+    canvas.setPointerCapture?.(event.pointerId);
+    return;
+  }
   if (mode !== "build") return;
   event.preventDefault();
   canvas.focus({ preventScroll: true });
@@ -2013,8 +2360,40 @@ canvas.addEventListener("pointerdown", (event) => {
   );
   if (!cell) return;
   hover = cell;
+  if (groupPaint !== null) {
+    const target = parts.find((part) => part.col === cell.col && part.row === cell.row);
+    if (!target) {
+      toast(t("group.assignHint"));
+      return;
+    }
+    if (target.group === groupPaint) delete target.group;
+    else target.group = groupPaint;
+    saveBuild();
+    renderInventory();
+    announce(t("group.painted", { n: groupPaint, count: groupCounts(parts)[groupPaint - 1] }));
+    return;
+  }
   placeAt(cell);
 });
+
+canvas.addEventListener("pointerup", () => {
+  dragging = null;
+});
+
+canvas.addEventListener("pointercancel", () => {
+  dragging = null;
+});
+
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    if (mode !== "run") return;
+    event.preventDefault();
+    zoomCamera(camera, event.deltaY < 0 ? 1.1 : 0.9);
+    manualCameraUntil = clock + 5;
+  },
+  { passive: false },
+);
 
 window.addEventListener("keydown", (event) => {
   if (mode === "menu" || resultDialog.open) return;
@@ -2022,6 +2401,15 @@ window.addEventListener("keydown", (event) => {
   const inControl = Boolean(target?.closest("button, a, input, select, textarea"));
 
   if (mode === "run") {
+    if (/^[1-6]$/.test(event.key) && vehicle) {
+      const group = Number(event.key);
+      const counts = groupCounts(vehicle.parts);
+      if (counts[group - 1] > 0) {
+        activateGroup(group);
+        event.preventDefault();
+        return;
+      }
+    }
     if (/^[1-9]$/.test(event.key)) {
       const entry = componentEntries()[Number(event.key) - 1];
       if (entry) {
@@ -2029,6 +2417,36 @@ window.addEventListener("keydown", (event) => {
         event.preventDefault();
         return;
       }
+    }
+    if (event.key === "q" || event.key === "Q") {
+      rotateCamera(camera, -Math.PI / 12);
+      manualCameraUntil = clock + 5;
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "e" || event.key === "E") {
+      rotateCamera(camera, Math.PI / 12);
+      manualCameraUntil = clock + 5;
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "+" || event.key === "=") {
+      zoomCamera(camera, 1.15);
+      manualCameraUntil = clock + 5;
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "-" || event.key === "_") {
+      zoomCamera(camera, 0.87);
+      manualCameraUntil = clock + 5;
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "0" && vehicle) {
+      resetCamera(camera, vehicle.x, vehicle.y + 0.8);
+      manualCameraUntil = 0;
+      event.preventDefault();
+      return;
     }
     if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") {
       keyDrive = 1;
@@ -2183,6 +2601,11 @@ window.__piggies = () => ({
   mode,
   level: level.id,
   levelIndex,
+  world: worldOfLevel(level).id,
+  chapter: chapterOfLevel(level).id,
+  camera: { ...camera },
+  program: program.map((step) => ({ ...step })),
+  groups: groupCounts(parts),
   status: run?.status ?? null,
   time: run?.time ?? 0,
   x: vehicle?.x ?? null,
@@ -2191,6 +2614,15 @@ window.__piggies = () => ({
   vx: vehicle?.vx ?? null,
   vy: vehicle?.vy ?? null,
   grounded: vehicle?.grounded ?? null,
+  seat: vehicle ? seatWorld(vehicle) : null,
+  partPositions:
+    vehicle?.parts.map((part) => ({
+      kind: part.kind,
+      attached: part.attached,
+      group: part.group,
+      x: part.body?.getPosition().x ?? part.wheelBody?.getPosition().x ?? null,
+      y: part.body?.getPosition().y ?? part.wheelBody?.getPosition().y ?? null,
+    })) ?? [],
   telemetry: vehicle ? { ...vehicle.telemetry } : null,
   balloonState: vehicle?.balloons.map((part) => {
     const position = part.balloonBody?.getPosition();
@@ -2200,6 +2632,13 @@ window.__piggies = () => ({
   buildPower: analyzeBuild(parts),
   power: vehicle?.power ?? null,
   partCount: parts.length,
+  scene: vehicle
+    ? {
+        hazards: vehicle.scene.hazards.length,
+        pods: vehicle.scene.pods.map((pod) => ({ solid: pod.solid, liquid: pod.liquid })),
+        triggered: [...vehicle.scene.triggered],
+      }
+    : null,
   bodyCount: vehicle?.telemetry.bodyCount ?? 0,
   weldCount: vehicle?.telemetry.weldCount ?? 0,
   brokenCount: vehicle?.telemetry.broken ?? 0,

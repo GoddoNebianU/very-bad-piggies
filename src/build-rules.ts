@@ -5,7 +5,13 @@
 
 import type { StringKey } from "./i18n";
 import type { PlacedPart } from "./levels";
-import { isEngineKind, isStructureKind, isTopMountedKind, isWheelKind } from "./parts";
+import {
+  isEngineKind,
+  isStructureKind,
+  isThrusterKind,
+  isTopMountedKind,
+  isWheelKind,
+} from "./parts";
 
 /** Grid directions in row space; row +1 is down on the bench. */
 export const SPRING_ENDS: ReadonlyArray<readonly [number, number]> = [
@@ -156,9 +162,8 @@ function mountIssueFor(
   if (isEngineKind(kind)) return engineIssue(parts, col, row, rot, self);
   if (isWheelKind(kind)) return wheelIssue(parts, col, row, self);
   if (kind === "spring") return springIssue(parts, col, row, rot, self);
-  if (kind === "rocket") return rocketIssue(parts, col, row, rot, self);
+  if (isThrusterKind(kind)) return rocketIssue(parts, col, row, rot, self);
   if (isTopMountedKind(kind)) return topIssue(parts, col, row, self);
-  if (kind === "rope") return null;
   return edgeIssue(parts, col, row, self);
 }
 

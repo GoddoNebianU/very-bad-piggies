@@ -3,6 +3,7 @@ import { Vec2 } from "planck";
 import {
   LEVELS,
   RECOMMENDED_PRESSES,
+  worldOfLevel,
   type PlacedPart,
   type RecommendedPress,
 } from "../src/levels";
@@ -13,6 +14,7 @@ import {
   releaseSprings,
   stepVehicle,
   triggerTnt,
+  type VehicleOptions,
 } from "../src/physics";
 
 const flat = (height: number) => new Terrain([[-40, height], [400, height]]);
@@ -42,8 +44,9 @@ const simulate = (
   goalX: number,
   presses: RecommendedPress[] = [],
   throttle = 1,
+  options: VehicleOptions = {},
 ) => {
-  const vehicle = assembleVehicle(blueprint, terrain, spawnX);
+  const vehicle = assembleVehicle(blueprint, terrain, spawnX, options);
   const samples: Array<{ x: number; y: number; grounded: boolean; angle: number }> = [];
   const fired = new Set<number>();
   let rocketUntil = -Infinity;
@@ -138,6 +141,13 @@ describe("flight baseline", () => {
         60,
         level.goalX,
         RECOMMENDED_PRESSES[level.id] ?? [],
+        1,
+        {
+          world: worldOfLevel(level),
+          hazards: level.hazards,
+          fuelPods: level.fuelPods,
+          program: level.program,
+        },
       );
       expect(vehicle.telemetry.mass).toBeGreaterThan(0);
       expect(samples.length).toBeGreaterThan(0);
