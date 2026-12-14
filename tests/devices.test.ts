@@ -86,7 +86,18 @@ describe("weld topology", () => {
 
 describe("mass and telemetry", () => {
   test("per-cell bodies sum to the same mass as the old single chassis", () => {
-    const vehicle = assembleVehicle(LEVELS[0].blueprint, flat(), LEVELS[0].spawnX);
+    const vehicle = assembleVehicle(
+      [
+        { kind: "frame", col: 2, row: 2 },
+        { kind: "frame", col: 3, row: 2 },
+        { kind: "frame", col: 4, row: 2 },
+        { kind: "wheel", col: 2, row: 3 },
+        { kind: "wheel", col: 4, row: 3 },
+        { kind: "engine", col: 3, row: 2 },
+      ],
+      flat(),
+      1.4,
+    );
     // 3 frames (2.7) + engine (0.85) + 2 wheels (1.2)
     expect(vehicle.totalMass).toBeCloseTo(4.75, 6);
     expect(vehicle.telemetry.mass).toBeCloseTo(vehicle.totalMass, 6);

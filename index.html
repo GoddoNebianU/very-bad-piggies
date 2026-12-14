@@ -76,8 +76,8 @@
 
           <section class="deck" aria-labelledby="deckTitle">
             <div class="deck-head">
-              <h2 id="deckTitle" data-i18n="menu.deckTitle">Pick a level</h2>
-              <p id="deckNote" data-i18n="menu.deckNote">Best results are saved on this device</p>
+              <h2 id="deckTitle" data-i18n="menu.deckTitle">Campaign map</h2>
+              <p id="deckNote">24 levels · 3 zones</p>
             </div>
             <div class="level-deck" id="levelDeck"></div>
           </section>
@@ -108,6 +108,13 @@
         <div class="inventory-panel">
           <div class="palette-head">
             <p class="dock-label"><span data-i18n="build.partsTitle">Parts box</span> <span id="buildTip" data-i18n="build.tipDefault">Pick a part, then tap a cell on the bench</span></p>
+            <details class="coach" id="coach">
+              <summary><span data-i18n="coach.title">Pig notes</span></summary>
+              <div class="coach-body">
+                <p class="coach-hint" id="coachHint"></p>
+                <ul class="coach-list" id="coachList"></ul>
+              </div>
+            </details>
             <button class="rotate-btn" id="rotateBtn" type="button" aria-label="Rotate part direction, currently 0 degrees" data-i18n-aria="build.rotateAria" title="Rotate part (R)" data-i18n-title="build.rotateTitle" disabled>
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-1.9 6.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span id="rotateLabel">0°</span>
@@ -115,6 +122,7 @@
           </div>
           <div class="part-tabs" id="partTabs" role="group" aria-label="Part categories" data-i18n-aria="build.tabsAria"></div>
           <div class="inventory" id="inventory" role="group" aria-label="Available parts" data-i18n-aria="build.inventoryAria"></div>
+          <div class="part-sheet" id="partSheet" role="status" aria-live="polite" aria-label="Selected part stats"></div>
           <div class="build-stats" id="buildStats" role="status" aria-live="polite"></div>
         </div>
         <div class="dock-actions">

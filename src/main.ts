@@ -1,7 +1,20 @@
+import { GRAVITY, ROCKET_THRUST, balloonNetLift } from "./aero";
 import { GameAudio } from "./audio";
 import { mountIssue, placementIssue } from "./build-rules";
 import { applyStaticI18n, getLocale, setLocale, t, type Locale, type StringKey } from "./i18n";
-import { AVAILABLE_PARTS, LEVELS, type Level, type PlacedPart } from "./levels";
+import {
+  AVAILABLE_PARTS,
+  FOCUS_KEYS,
+  GRID_COLS,
+  GRID_ROWS,
+  LEVELS,
+  ZONES,
+  ZONE_LEVELS,
+  isLevelUnlocked,
+  type Level,
+  type PlacedPart,
+  type StarGoal,
+} from "./levels";
 import {
   CATEGORY_LABEL,
   CATEGORY_ORDER,
@@ -13,6 +26,7 @@ import {
   PARTS,
   PART_CATEGORY,
   PART_ICONS,
+  PART_ORDER,
   ROT_LABELS,
   wheelDriveRatio,
   type PartCategory,
@@ -64,6 +78,7 @@ interface RunState {
 
 const STORAGE_PROGRESS = "piggies-workshop/progress/v1";
 const STORAGE_SOUND = "piggies-workshop/sound/v1";
+const STORAGE_BUILDS = "piggies-workshop/builds/v1";
 
 const byId = <T extends Element = HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -121,6 +136,10 @@ const toastEl = byId<HTMLElement>("toast");
 const liveStatus = byId<HTMLElement>("liveStatus");
 const resultDialog = byId<HTMLDialogElement>("resultDialog");
 const resultBody = byId<HTMLElement>("resultBody");
+const coach = byId<HTMLDetailsElement>("coach");
+const coachHint = byId<HTMLElement>("coachHint");
+const coachList = byId<HTMLElement>("coachList");
+const partSheet = byId<HTMLElement>("partSheet");
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 let reducedMotion = motionQuery.matches;
@@ -155,6 +174,60 @@ const loadSound = (): boolean => {
   }
 };
 
+const isPartKind = (value: unknown): value is PartKind =>
+  typeof value === "string" && (PART_ORDER as readonly string[]).includes(value);
+
+const sanitizeBuild = (value: unknown): PlacedPart[] => {
+  if (!Array.isArray(value)) return [];
+  const parts: PlacedPart[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (!isPartKind(raw.kind)) continue;
+    const col = Number(raw.col);
+    const row = Number(raw.row);
+    if (!Number.isInteger(col) || !Number.isInteger(row)) continue;
+    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) continue;
+    const part: PlacedPart = { kind: raw.kind, col, row };
+    const rot = Number(raw.rot ?? 0);
+    if (Number.isInteger(rot)) part.rot = ((rot % 4) + 4) % 4;
+    if (raw.kind === "rope") {
+      const linkCol = Number(raw.linkCol);
+      const linkRow = Number(raw.linkRow);
+      if (!Number.isInteger(linkCol) || !Number.isInteger(linkRow)) continue;
+      part.linkCol = ((linkCol % GRID_COLS) + GRID_COLS) % GRID_COLS;
+      part.linkRow = ((linkRow % GRID_ROWS) + GRID_ROWS) % GRID_ROWS;
+    }
+    parts.push(part);
+  }
+  return parts;
+};
+
+const loadBuilds = (): Map<string, PlacedPart[]> => {
+  const map = new Map<string, PlacedPart[]>();
+  try {
+    const raw = localStorage.getItem(STORAGE_BUILDS);
+    if (!raw) return map;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return map;
+    for (const entry of LEVELS) {
+      const saved = (parsed as Record<string, unknown>)[entry.id];
+      if (saved !== undefined) map.set(entry.id, sanitizeBuild(saved));
+    }
+  } catch {
+    return new Map();
+  }
+  return map;
+};
+
+const persistBuilds = () => {
+  try {
+    localStorage.setItem(STORAGE_BUILDS, JSON.stringify(Object.fromEntries(builds)));
+  } catch {
+    // storage can be unavailable in private modes; the build still lives for this session
+  }
+};
+
 let progress = loadProgress();
 let soundEnabled = loadSound();
 const audio = new GameAudio(soundEnabled);
@@ -164,7 +237,7 @@ let levelIndex = 0;
 let level: Level = LEVELS[0];
 let terrain = new Terrain(level.terrain);
 let parts: PlacedPart[] = [];
-const builds = new Map<string, PlacedPart[]>();
+const builds = loadBuilds();
 let selected: PartKind | null = null;
 let activeCategory: PartCategory = "structure";
 let placementRot = 0;
@@ -347,8 +420,7 @@ const ensureCategory = () => {
   if (!categories.includes(activeCategory)) activeCategory = categories[0] ?? "structure";
 };
 
-const isUnlocked = (index: number) =>
-  index === 0 || Object.prototype.hasOwnProperty.call(progress, LEVELS[index - 1].id);
+const isUnlocked = (index: number) => isLevelUnlocked(index, progress);
 
 const currentLevel = (): number => {
   for (let index = 0; index < LEVELS.length; index++) {
@@ -386,14 +458,6 @@ const toast = (message: string) => {
 const starSvg = (filled: boolean) =>
   `<svg class="star ${filled ? "is-filled" : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5l2.95 5.98 6.6.96-4.78 4.66 1.13 6.58L12 17.57l-5.9 3.11 1.13-6.58L2.45 9.44l6.6-.96z" fill="currentColor"/></svg>`;
 
-const renderHudStars = (count: number, label: string) => {
-  const key = `${count}|${label}`;
-  if (key === lastStarKey) return;
-  lastStarKey = key;
-  hudStars.innerHTML = [0, 1, 2].map((index) => starSvg(index < count)).join("");
-  hudStars.setAttribute("aria-label", label);
-};
-
 const formatTime = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds));
   const mins = String(Math.floor(total / 60)).padStart(2, "0");
@@ -421,43 +485,146 @@ const updateSoundButton = () => {
   soundWave.style.display = soundEnabled ? "" : "none";
 };
 
+const goalLabel = (goal: StarGoal): string => {
+  switch (goal.kind) {
+    case "finish":
+      return t("goal.finish");
+    case "crates":
+      return t("goal.crates");
+    case "time":
+      return t("goal.time", { time: formatTime(goal.value ?? 0) });
+    case "mass":
+      return t("goal.mass", { mass: goal.value ?? 0 });
+    default:
+      return t("goal.parts", { count: goal.value ?? 0 });
+  }
+};
+
+const goalAria = () => t("goal.aria", { goals: level.goals.map(goalLabel).join(", ") });
+
+const goalSummary = () => {
+  const third = level.goals[2];
+  const lines = [t("goal.shortFinish"), t("goal.shortCrates")];
+  if (third.kind === "time") {
+    lines.push(t("goal.shortTime", { time: formatTime(third.value ?? 0) }));
+  } else if (third.kind === "mass") {
+    lines.push(t("goal.shortMass", { mass: third.value ?? 0 }));
+  } else {
+    lines.push(t("goal.shortParts", { count: third.value ?? 0 }));
+  }
+  return lines.join(" · ");
+};
+
+let buildGoalParts: PlacedPart[] | null = null;
+let buildGoalResult: boolean[] = [];
+const buildGoalResults = (): boolean[] => {
+  if (buildGoalParts !== parts) {
+    const power = analyzeBuild(parts);
+    buildGoalResult = level.goals.map((goal) => {
+      if (goal.kind === "mass") return power.mass <= (goal.value ?? 0);
+      if (goal.kind === "parts") return parts.length <= (goal.value ?? 0);
+      return false;
+    });
+    buildGoalParts = parts;
+  }
+  return buildGoalResult;
+};
+
+const goalsMet = (win: boolean): boolean[] => {
+  const build = buildGoalResults();
+  return level.goals.map((goal, index) => {
+    if (goal.kind === "finish") return win;
+    if (goal.kind === "crates") return run?.stars.every((star) => star.collected) ?? false;
+    if (goal.kind === "time") return win && (run?.time ?? Infinity) <= (goal.value ?? 0);
+    return build[index];
+  });
+};
+
+const renderGoalStars = (met: boolean[], label: string) => {
+  const key = `${met.map((value) => (value ? "1" : "0")).join("")}|${label}`;
+  if (key === lastStarKey) return;
+  lastStarKey = key;
+  hudStars.innerHTML = met.map((value) => starSvg(value)).join("");
+  hudStars.setAttribute("aria-label", label);
+};
+
 const renderLevelDeck = () => {
   const active = currentLevel();
   const allComplete = LEVELS.every((entry) => Object.prototype.hasOwnProperty.call(progress, entry.id));
+  const totalMax = LEVELS.length * 3;
+  const totalGot = LEVELS.reduce((sum, entry) => sum + (progress[entry.id] ?? 0), 0);
   const deckNote = document.getElementById("deckNote");
   if (deckNote) {
-    deckNote.textContent = allComplete ? t("menu.deckNoteComplete") : t("menu.deckNote");
+    deckNote.textContent = allComplete
+      ? t("menu.deckNoteComplete")
+      : `${t("menu.deckNote")} · ${t("menu.campaignStars", { got: totalGot, max: totalMax })}`;
   }
-  levelDeck.innerHTML = LEVELS.map((entry, index) => {
-    const unlocked = isUnlocked(index);
-    const completed = Object.prototype.hasOwnProperty.call(progress, entry.id);
-    const stars = progress[entry.id] ?? 0;
-    const isCurrent = index === active;
-    const name = t(entry.nameKey);
-    const blurb = t(entry.blurbKey);
-    const action = !unlocked
-      ? t("level.actionLocked")
-      : completed
-        ? t("level.actionDone")
-        : isCurrent
-          ? t("level.actionCurrent")
-          : t("level.actionOpen");
-    const status = unlocked
-      ? t("level.bestStatus", { stars, action })
-      : t("level.lockedStatus");
-    const cardClass = `level-card${isCurrent ? " is-current" : ""}`;
-    return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="${t("level.cardAria", { n: index + 1, name, blurb, status })}">
-      <span class="level-num">${String(index + 1).padStart(2, "0")}</span>
-      <span class="level-main">
-        <span class="level-top">
-          <span class="level-name">${name}</span>
-          <span class="level-go">${action}</span>
-        </span>
-        <span class="level-desc">${blurb}</span>
-        <span class="star-row" aria-hidden="true">${[0, 1, 2].map((star) => starSvg(star < stars)).join("")}</span>
-      </span>
-    </button>`;
+  levelDeck.innerHTML = ZONES.map((zone, zoneIndex) => {
+    const entries = ZONE_LEVELS(zone.id);
+    const zoneGot = entries.reduce((sum, { level: entry }) => sum + (progress[entry.id] ?? 0), 0);
+    const cards = entries
+      .map(({ level: entry, index }) => {
+        const unlocked = isUnlocked(index);
+        const completed = Object.prototype.hasOwnProperty.call(progress, entry.id);
+        const stars = progress[entry.id] ?? 0;
+        const isCurrent = index === active;
+        const name = t(entry.nameKey);
+        const blurb = t(entry.blurbKey);
+        const action = !unlocked
+          ? t("level.actionLocked")
+          : completed
+            ? t("level.actionDone")
+            : isCurrent
+              ? t("level.actionCurrent")
+              : t("level.actionOpen");
+        const status = unlocked
+          ? t("level.bestStatus", { stars, action })
+          : t("level.lockedStatus");
+        const cardClass = `level-card${isCurrent ? " is-current" : ""}`;
+        return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="${t("level.cardAria", { n: index + 1, name, blurb, status })}">
+          <span class="level-num">${String(index + 1).padStart(2, "0")}</span>
+          <span class="level-main">
+            <span class="level-top">
+              <span class="level-name">${name}</span>
+              <span class="level-tags">
+                <span class="level-focus">${t(FOCUS_KEYS[entry.focus])}</span>
+                <span class="level-go">${action}</span>
+              </span>
+            </span>
+            <span class="level-desc">${blurb}</span>
+            <span class="star-row" aria-hidden="true">${[0, 1, 2].map((star) => starSvg(star < stars)).join("")}</span>
+          </span>
+        </button>`;
+      })
+      .join("");
+    return `<section class="zone-block zone-${zone.id}" aria-label="${t("zone.aria", { name: t(zone.nameKey), blurb: t(zone.blurbKey) })}">
+      <div class="zone-head">
+        <div class="zone-copy">
+          <span class="zone-index">${t("zone.index", { n: zoneIndex + 1 })}</span>
+          <h3 class="zone-name">${t(zone.nameKey)}</h3>
+          <p class="zone-blurb">${t(zone.blurbKey)}</p>
+          <span class="zone-badge">${t(zone.badgeKey)}</span>
+        </div>
+        <span class="zone-stars">${t("zone.stars", { got: zoneGot, max: entries.length * 3 })}</span>
+      </div>
+      <div class="zone-track">${cards}</div>
+    </section>`;
   }).join("");
+};
+
+const runGoalLine = (): string => {
+  if (!run) return level.goals.map(goalLabel).join(" · ");
+  const collected = run.stars.filter((star) => star.collected).length;
+  const third = level.goals.find((goal) => goal.kind !== "finish" && goal.kind !== "crates");
+  if (!third) return t("hud.starsCollected", { got: collected });
+  if (third.kind === "time") {
+    return t("hud.runGoals", {
+      got: collected,
+      time: formatTime(run.time),
+      par: formatTime(third.value ?? 0),
+    });
+  }
+  return t("hud.runGoalsBuild", { got: collected, goal: goalLabel(third) });
 };
 
 const updateHudBase = () => {
@@ -466,12 +633,13 @@ const updateHudBase = () => {
   const best = progress[level.id] ?? 0;
   hudTimer.hidden = mode !== "run";
   if (mode === "run" && run) {
-    hudGoal.textContent = t("hud.goalRun");
-    const collected = run.stars.filter((star) => star.collected).length;
-    renderHudStars(collected, t("hud.starsCollected", { got: collected }));
+    hudGoal.textContent = runGoalLine();
+    hudGoal.title = level.goals.map(goalLabel).join(" · ");
+    renderGoalStars(goalsMet(run.status === "won"), goalAria());
   } else {
-    hudGoal.textContent = t("hud.goalReady", { stars: level.stars.length });
-    renderHudStars(best, t("hud.bestStars", { best }));
+    hudGoal.textContent = goalSummary();
+    hudGoal.title = level.goals.map(goalLabel).join(" · ");
+    renderGoalStars([0, 1, 2].map((index) => index < best), t("hud.bestStars", { best }));
     hudTimer.hidden = true;
     hudTimer.textContent = "--:--";
     hudTimer.setAttribute("aria-label", t("hud.timerAria"));
@@ -616,6 +784,51 @@ const renderPartTabs = () => {
     .join("");
 };
 
+const partInfoChips = (kind: PartKind): string[] => {
+  const def = PARTS[kind];
+  const chips: string[] = [t("partInfo.mass", { mass: def.mass.toFixed(2) })];
+  if (isStructureKind(kind)) {
+    chips.push(kind === "glass" ? t("partInfo.insulates") : t("partInfo.conducts"));
+    if (def.weldBreak) chips.push(t("partInfo.weld", { weld: def.weldBreak }));
+  }
+  if (isWheelKind(kind)) {
+    const ratio = wheelDriveRatio(kind);
+    chips.push(ratio > 0 ? t("partInfo.drive", { percent: Math.round(ratio * 100) }) : t("partInfo.idler"));
+    chips.push(t("partInfo.radius", { radius: (def.radius ?? 0).toFixed(2) }));
+    chips.push(t("partInfo.roll", { roll: (def.rollingResistance ?? 0).toFixed(3) }));
+  }
+  if (isEngineKind(kind)) {
+    if (def.torque) chips.push(t("partInfo.torque", { torque: def.torque }));
+    if (def.power) chips.push(t("partInfo.power", { power: def.power }));
+    if (def.freeSpeed) chips.push(t("partInfo.gear", { speed: (def.freeSpeed * 0.3).toFixed(1) }));
+  }
+  if (kind === "rocket") chips.push(t("partInfo.thrust", { thrust: ROCKET_THRUST }));
+  if (kind === "balloon") {
+    chips.push(t("partInfo.lift", { lift: (balloonNetLift() / GRAVITY).toFixed(1) }));
+  }
+  return chips;
+};
+
+const renderPartInfo = () => {
+  partSheet.setAttribute("aria-label", t("partInfo.aria"));
+  partSheet.hidden = !selected;
+  if (!selected) {
+    partSheet.innerHTML = "";
+    return;
+  }
+  partSheet.innerHTML = [
+    `<span class="part-sheet-name">${partName(selected)}</span>`,
+    ...partInfoChips(selected).map(
+      (chip) => `<span class="stat-chip"><strong>${chip}</strong></span>`,
+    ),
+  ].join("");
+};
+
+const renderCoach = () => {
+  coachHint.textContent = t(level.hintKey);
+  coachList.innerHTML = level.tutorial.map((key) => `<li>${t(key)}</li>`).join("");
+};
+
 const renderStats = () => {
   const power = analyzeBuild(parts);
   const sourceName =
@@ -669,6 +882,7 @@ const renderInventory = () => {
   clearBtn.disabled = parts.length === 0;
   renderPartTabs();
   updateRotateButton();
+  renderPartInfo();
   renderStats();
 };
 
@@ -761,6 +975,7 @@ const syncModeDom = () => {
   if (mode === "build") {
     renderInventory();
     updateBuildTip();
+    renderCoach();
   }
   if (mode === "run") syncRunControls();
   updateHudBase();
@@ -791,6 +1006,7 @@ const resize = () => {
 
 const saveBuild = () => {
   builds.set(level.id, parts.map((part) => ({ ...part })));
+  persistBuilds();
 };
 
 const setMode = (next: Mode) => {
@@ -829,7 +1045,14 @@ const loadLevel = (index: number) => {
   levelIndex = nextIndex;
   level = LEVELS[nextIndex];
   terrain = new Terrain(level.terrain);
-  parts = normalizeBuild(builds.get(level.id) ?? []);
+  const saved = normalizeBuild(builds.get(level.id) ?? []);
+  const counts = new Map<PartKind, number>();
+  parts = saved.filter((part) => {
+    const used = (counts.get(part.kind) ?? 0) + 1;
+    counts.set(part.kind, used);
+    return used <= (level.inventory[part.kind] ?? 0);
+  });
+  coach.open = false;
   activeCategory = categoriesForLevel()[0] ?? "structure";
   selected = firstAvailableInCategory(activeCategory);
   placementRot = 0;
@@ -1102,12 +1325,22 @@ const updateCamera = (dt: number) => {
 
 const renderResultBody = (win: boolean) => {
   if (!run) return;
-  const got = run.stars.filter((star) => star.collected).length;
+  const met = goalsMet(win);
+  const got = met.filter(Boolean).length;
   const hasNext = levelIndex + 1 < LEVELS.length;
-  const perfect = got === level.stars.length;
+  const perfect = got === level.goals.length;
   const starMarkup = `<div class="result-stars" aria-label="${t("result.starsAria", { got })}">${[0, 1, 2]
     .map((index) => starSvg(index < got))
     .join("")}</div>`;
+  const goalRows = met
+    .map(
+      (value, index) => `<li class="goal-row${value ? " is-met" : ""}">
+        <span class="goal-mark" aria-hidden="true">${value ? "✓" : "·"}</span>
+        <span class="goal-label">${goalLabel(level.goals[index])}</span>
+        <em class="goal-state">${t(value ? "result.goalMet" : "result.goalMissed")}</em>
+      </li>`,
+    )
+    .join("");
   const copy = win
     ? !hasNext && perfect
       ? t("result.allDone")
@@ -1136,8 +1369,10 @@ const renderResultBody = (win: boolean) => {
       ${languageMarkup("result-lang")}
     </div>
     <h2 class="result-title" id="resultTitle">${win ? (hasNext ? t("result.winNext") : t("result.winLast")) : t("result.loseTitle")}</h2>
-    ${win ? starMarkup : ""}
+    ${starMarkup}
     <p class="result-copy">${copy}</p>
+    <h3 class="result-goals-title">${t("result.goalsTitle")}</h3>
+    <ul class="result-goals">${goalRows}</ul>
     <div class="result-actions">${actions}</div>
     ${win && !perfect ? `<p class="result-note">${t("result.note")}</p>` : ""}
   `;
@@ -1154,6 +1389,7 @@ const setLanguage = (next: Locale) => {
   if (mode === "build") {
     renderInventory();
     updateBuildTip();
+    renderCoach();
   }
   updateRotateButton();
   syncRunControls();
@@ -1169,7 +1405,7 @@ const showResult = (win: boolean) => {
   if (!resultDialog.open) resultDialog.showModal();
   const primary = resultBody.querySelector<HTMLButtonElement>(".btn-primary");
   primary?.focus();
-  const got = run.stars.filter((star) => star.collected).length;
+  const got = goalsMet(win).filter(Boolean).length;
   const copy = resultBody.querySelector(".result-copy")?.textContent ?? "";
   announce(win ? t("result.announceWin", { got }) : t("result.announceLose", { copy }));
 };
@@ -1181,7 +1417,7 @@ const finishRun = (win: boolean) => {
   audio.stopEngine();
   if (win) {
     audio.win();
-    const got = run.stars.filter((star) => star.collected).length;
+    const got = goalsMet(true).filter(Boolean).length;
     if (!Object.prototype.hasOwnProperty.call(progress, level.id) || got > progress[level.id]) {
       progress[level.id] = got;
       saveProgress();
@@ -1233,8 +1469,8 @@ const collectStars = () => {
     }
   }
   if (changed) {
-    const got = run.stars.filter((star) => star.collected).length;
-    renderHudStars(got, t("hud.starsCollected", { got }));
+    hudGoal.textContent = runGoalLine();
+    renderGoalStars(goalsMet(run.status === "won"), goalAria());
   }
 };
 
@@ -1338,8 +1574,8 @@ const updateRun = (dt: number) => {
   const ratio = Math.max(0, Math.min(1, (vehicle.x - level.spawnX) / (level.goalX - level.spawnX)));
   progressFill.style.width = `${ratio * 100}%`;
   progressPig.style.left = `${Math.min(98.5, Math.max(1.5, ratio * 100))}%`;
-  const got = run.stars.filter((star) => star.collected).length;
-  renderHudStars(got, t("hud.starsCollected", { got }));
+  hudGoal.textContent = runGoalLine();
+  renderGoalStars(goalsMet(run.status === "won"), goalAria());
 };
 
 const frame = (now: number) => {
@@ -1398,6 +1634,7 @@ const removePart = (part: PlacedPart) => {
   announce(t("part.removed", { name: partName(part.kind) }));
   renderInventory();
   updateBuildTip();
+  saveBuild();
 };
 
 const addPart = (
@@ -1421,6 +1658,7 @@ const addPart = (
   if (remaining(kind) === 0) selected = firstAvailableInCategory(activeCategory);
   renderInventory();
   updateBuildTip();
+  saveBuild();
 };
 
 const rejectPlacement = (kind: PartKind, cell: { col: number; row: number }): boolean => {
@@ -1592,6 +1830,7 @@ const useBlueprint = () => {
   audio.place();
   renderInventory();
   updateBuildTip();
+  saveBuild();
   toast(t("toast.blueprintDone"));
   announce(t("toast.blueprintApplied"));
 };
@@ -1635,6 +1874,7 @@ clearBtn.addEventListener("click", () => {
   audio.remove();
   renderInventory();
   updateBuildTip();
+  saveBuild();
   announce(t("toast.cleared"));
 });
 

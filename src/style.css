@@ -280,7 +280,7 @@ button {
   width: min(100%, 1180px);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(280px, 440px) minmax(300px, 440px);
+  grid-template-columns: minmax(280px, 420px) minmax(340px, 560px);
   justify-content: space-between;
   align-items: start;
   gap: clamp(20px, 4vw, 56px);
@@ -424,6 +424,7 @@ html[lang="en"] .brand-zh {
 
 .deck-head h2 {
   margin: 0;
+  flex: none;
   font-size: 21px;
   line-height: 1.2;
   font-weight: 700;
@@ -437,7 +438,93 @@ html[lang="en"] .brand-zh {
 
 .level-deck {
   display: grid;
+  gap: 16px;
+}
+
+.zone-block {
+  display: grid;
+  gap: 8px;
+}
+
+.zone-block + .zone-block {
+  padding-top: 14px;
+  border-top: 2px dashed rgba(44, 36, 27, 0.22);
+}
+
+.zone-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
+}
+
+.zone-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.zone-index {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--moss-2);
+}
+
+.zone-rust-gully .zone-index {
+  color: var(--tomato);
+}
+
+.zone-cloud-steps .zone-index {
+  color: var(--wood-2);
+}
+
+.zone-name {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.15;
+}
+
+.zone-blurb {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.zone-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--moss-2);
+}
+
+.zone-stars {
+  flex: none;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-2);
+  background: var(--paper-2);
+  border: 2px solid rgba(44, 36, 27, 0.35);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.zone-track {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding-left: 10px;
+}
+
+.zone-track::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 12px;
+  bottom: 12px;
+  border-left: 2px dashed rgba(44, 36, 27, 0.26);
 }
 
 .level-card {
@@ -507,15 +594,33 @@ html[lang="en"] .brand-zh {
 
 .level-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 2px 10px;
 }
 
 .level-name {
   font-size: 17px;
   font-weight: 700;
   line-height: 1.25;
+}
+
+.level-tags {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex: none;
+}
+
+.level-focus {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-2);
+  background: var(--paper-2);
+  border-radius: 999px;
+  padding: 1px 6px;
+  white-space: nowrap;
 }
 
 .level-go {
@@ -532,6 +637,57 @@ html[lang="en"] .brand-zh {
 .level-desc {
   font-size: 12.5px;
   line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.result-goals {
+  list-style: none;
+  margin: 2px 0 14px;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+  text-align: left;
+}
+
+.result-goals-title {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  color: var(--ink-2);
+}
+
+.goal-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.goal-row.is-met {
+  color: var(--ink);
+}
+
+.goal-mark {
+  flex: none;
+  width: 14px;
+  font-weight: 700;
+  color: var(--tomato);
+}
+
+.goal-row.is-met .goal-mark,
+.goal-row.is-met .goal-state {
+  color: var(--moss-2);
+}
+
+.goal-state {
+  margin-left: auto;
+  flex: none;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--ink-2);
 }
 
@@ -846,6 +1002,112 @@ html[lang="en"] .brand-zh {
 
 .part-tab[aria-pressed="true"] .part-tab-count {
   color: var(--ink);
+}
+
+.coach {
+  position: relative;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+
+.palette-head .coach {
+  flex: none;
+  margin-bottom: 7px;
+}
+
+.palette-head .coach summary {
+  font-size: 11.5px;
+  color: var(--tomato);
+  white-space: nowrap;
+}
+
+.coach[open] .coach-body {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 6;
+  width: min(430px, 82vw);
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 5px 5px 0 rgba(44, 36, 27, 0.22);
+}
+
+.coach summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tomato);
+  list-style: none;
+}
+
+.coach summary::-webkit-details-marker {
+  display: none;
+}
+
+.coach summary::before {
+  content: "▸";
+  margin-right: 5px;
+  color: var(--ink-2);
+}
+
+.coach[open] summary::before {
+  content: "▾";
+}
+
+.coach summary > [data-i18n="coach.title"] {
+  margin-right: auto;
+}
+
+.coach-open {
+  display: none;
+}
+
+.coach-hint {
+  margin: 6px 0 3px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.coach-list {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.part-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 0 0;
+}
+
+.part-sheet-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.part-sheet .stat-chip {
+  padding: 2px 7px;
+  font-size: 10.5px;
+}
+
+.part-sheet-empty {
+  font-size: 11px;
+  color: var(--ink-2);
 }
 
 .inventory {
@@ -1322,6 +1584,7 @@ html[lang="en"] .brand-zh {
 
   .deck {
     margin-top: 0;
+    order: -1;
   }
 
   .menu-screen {
@@ -1419,8 +1682,28 @@ html[lang="en"] .brand-zh {
     margin-top: 3px;
   }
 
+  .zone-name {
+    font-size: 17px;
+  }
+
+  .zone-badge {
+    display: none;
+  }
+
   .level-card {
     padding: 11px 12px;
+  }
+
+  .coach {
+    padding: 6px 8px;
+  }
+
+  .coach-list {
+    font-size: 10.5px;
+  }
+
+  .part-sheet {
+    gap: 4px;
   }
 
   .level-name {
@@ -1444,7 +1727,7 @@ html[lang="en"] .brand-zh {
 
   .hud-goal,
   .hud-copy span {
-    max-width: 30vw;
+    max-width: 44vw;
   }
 
   .hud-copy strong {

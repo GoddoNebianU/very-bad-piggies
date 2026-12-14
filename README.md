@@ -9,29 +9,47 @@
 [![planck.js](https://img.shields.io/badge/planck.js-1.5-4B5563)](https://piqnt.com/planck.js/)
 [![Canvas 2D](https://img.shields.io/badge/Canvas-2D-E34F26)](https://developer.mozilla.org/docs/Web/API/Canvas_API)
 
-A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. Five handcrafted levels track your best stars, and every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
+A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. A 24-level campaign spans three zones, each level scores three stars, and every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
 
-![Level select](screenshots/menu.png)
+![Campaign map](screenshots/campaign.png)
 
 ## Features
 
-- **Five handcrafted levels** — Mud Run, Gap Delivery, Summit Cake, Flight Slope, and Sky Route, each with its own terrain, stars, and recommended blueprint. Clearing a level unlocks the next.
+- **A 24-level campaign in three zones** — Mud Flats teaches the chassis, engines, gearing and power routing; Rust Gully adds ballast, metal, springs and gadgets; Cloud Steps moves to balloons, wings, rockets and the pig's own legs. The zone map shows stars per zone, and clearing a level unlocks the next.
+- **Three stars, three goals** — each level awards one star for reaching the cake, one for collecting all three star crates, and one for finishing under a time limit or inside a build limit (mass or part count). The result dialog lists every goal, and the best star count is saved per level.
+- **Recommended blueprints and auto-saved builds** — every level ships with a drivable layout, keystrokes included ("Space at the gully", "F on the spring bridge"). "Use blueprint" lays it out in one click, and any custom layout is written to `localStorage` as you edit.
 - **Nineteen part kinds in four categories** — structure, power, aero, and gadgets. Wood, metal, ballast, and glass cells trade mass against weld strength and blast resistance; engines fit inside hollow cells; three wheel classes clip to cell edges; balloons, umbrellas, wings, and tails mount on top. Parts rotate in 90° steps.
 - **Three distinct engines and a real drivetrain** — the small engine is light and slow-revving, the medium is the all-rounder, and the big engine is heavy with twice the torque. Stacking engines adds torque and power, while the slowest gear sets the cart's top speed. The builder reports source, power, torque, top speed, mass, and driven wheels live.
 - **Power has to travel** — wood, metal, and ballast cells conduct torque; glass insulates; air gaps break the circuit; ropes and gadgets do not conduct; a spring conducts only along its two ends with 15% loss. Normal wheels put down 55% of their share, powered wheels 100%, and small wheels are idlers. With no drive engine, the pig pedals.
 - **Directional mounting** — engines cannot face backwards, springs mount only by their ends, rockets cannot exhaust into a solid neighbour, and every wrong mount is refused with a reason while valid cells snap green.
 - **Real rigid-body physics** — planck.js (a Box2D port) runs at a fixed 60Hz step. Engine torque drives the wheels through the network, wheel friction limits traction, rolling resistance slows the cart, balloons pull upward, rockets give a short burn, wings trade speed for lift and drag, umbrellas catch air, and tails steady the nose. Total mass, center of gravity, and wheelbase all change the result.
-- **Recommended blueprints** — every level ships with a drivable layout. "Use blueprint" lays it out in one click; tweak it afterwards.
-- **Three stars and best scores** — stars are collected by proximity to the cart or the pig; the best count is stored in `localStorage` and shown on level cards and the HUD.
+- **Star crates** — three crates wait along each course; they are collected by proximity to the cart or the pig, and collecting all three is one of the level's three stars.
 - **Live part switches** — number keys `1`–`9` or the Parts panel toggle rockets, balloons, wings, and umbrellas mid-run.
-- **A builder that explains itself** — hover cells turn green or red with the exact mounting reason, driven wheels get a ring, and the power strip updates on every placement.
-- **English by default, Chinese on demand** — a visible EN / 中文 switch in the top bar and in the result dialog updates every string immediately, persists to `localStorage`, and sets `document.documentElement.lang`. No reload needed.
+- **A builder that explains itself** — hover cells turn green or red with the exact mounting reason, driven wheels get a ring, and the power strip updates on every placement. Selecting a part shows its mass, torque, gear, drive share, weld strength or lift in the part sheet.
+- **Pig notes and compact goals** — a collapsible guide carries the level hint and two short tutorial bullets; the HUD summarises the three stars as cake, crates and the third condition.
+- **English by default, Chinese on demand** — a visible EN / 中文 switch in the top bar and in the result dialog updates every string immediately, persists to `localStorage`, and sets `document.documentElement.lang`. No reload needed. Zone names, level briefs, goals, tutorials and part stats are all translated.
 - **Procedural art and audio** — Canvas 2D draws paper, ink, moss, and tomato red; WebAudio synthesizes engine, rocket, star, win, and lose sounds. No textures, sprite sheets, or audio files.
-- **Keyboard, mouse, and touch** — place parts by tapping cells or by moving a cursor with the arrow keys; drive with the arrow keys or on-screen buttons.
+- **Keyboard, mouse, and touch** — place parts by tapping cells or by moving a cursor with the arrow keys; drive with the arrow keys or on-screen buttons. The campaign map and builder reflow from 390×844 to desktop.
 - **Lightweight static build** — no UI framework. Vite outputs a relative-path bundle that works from a GitHub Pages project subpath.
 - **Accessibility details** — Chinese and English `aria-label`s, `aria-live` announcements, and `prefers-reduced-motion` support.
 
 ![Workshop](screenshots/workshop.png)
+
+![Rocket hop](screenshots/solution-rocket.png)
+
+![Balloon lift](screenshots/solution-balloon.png)
+
+## Campaign
+
+Each zone adds one idea at a time, then asks for it combined with the last.
+
+| Zone | Levels | Teaches |
+| --- | --- | --- |
+| 1 · Mud Flats | Push Off, Engine Drop, Powered Pair, Idler Run, Twin Torque, Glass Ceiling, Spring Link, Mud Flat Finale | Pig power, engines in hollow cells, powered vs normal vs small wheels, stacked torque, glass insulation, spring links, a routed finale |
+| 2 · Rust Gully | Ballast Climb, Metal Ridge, Detacher Drop, TNT Tunnel, Spring Launch, Gear Train, Weight Limit, Rust Finale | Ballast, metal welds, detachers, TNT, spring launches, two-engine gear trains, part budgets |
+| 3 · Cloud Steps | Balloon Lift, Wing Note, Umbrella Drop, Rocket Hop, Cloud Stairs, Sky Route, Pig Glide, Sky Finale | Balloons, wings and tails, umbrellas, rockets, terraces, mixed materials, pig-only flight |
+
+Star rules follow the original structure: one star for the cake, one for all three star crates, and one for a time or build target shown on the level card.
 
 ## Controls
 
@@ -109,10 +127,10 @@ bun run build   # vite build
 Latest measured results:
 
 - `bun run check`: passes with no TypeScript errors.
-- `bun test`: 45 passing tests across 6 files, including power-path, mounting and measured-engine checks.
-- `bun run build`: 16 modules; JS 349.81 kB (90.79 kB gzip), CSS 21.38 kB (5.17 kB gzip), HTML 10.83 kB (3.09 kB gzip), Fredoka woff2 29.73 kB.
-- Language switch tested in Chromium at 1440×900: menu, workshop, run HUD, and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
-- Workshop and run screenshots come from the built `dist/` rendered in Chromium at 1365×768; the earlier menu shots are 1440×900.
+- `bun test`: 54 passing tests across 7 files, including power-path, mounting, measured-engine, aero, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics and asserts the finish, all three crates and the third star condition.
+- `bun run build`: 16 modules; JS 386.60 kB (100.75 kB gzip), CSS 24.62 kB (5.84 kB gzip), HTML 11.24 kB (3.21 kB gzip), Fredoka woff2 29.73 kB.
+- Language switch tested in Chromium at 1280×720 and 390×844: campaign map, workshop, HUD, coach and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
+- The campaign map, workshop and two solutions were played through the built `dist/` in Chromium at 1280×720; the mobile map and workshop were checked at 390×844. `screenshots/campaign.png`, `campaign-mobile.png`, `workshop.png`, `workshop-mobile.png`, `run.png`, `solution-rocket.png` and `solution-balloon.png` are those captures.
 
 ## Project structure
 
@@ -125,7 +143,7 @@ Latest measured results:
 │   ├── aero.ts         # Air density, balloons, airfoils, drag, thrust constants
 │   ├── physics.ts      # planck.js world, terrain sampling, vehicle assembly, stepping
 │   ├── render.ts       # Canvas 2D scene, cart, terrain, particles, build view
-│   ├── levels.ts       # Five levels: terrain, stars, inventory, blueprints
+│   ├── levels.ts       # 24 levels in 3 zones: terrain, crates, goals, tutorials, blueprints
 │   ├── parts.ts        # Part definitions, categories, mass, wheel and engine ratings, icons
 │   ├── power.ts        # Power network: conduction, path loss, wheel shares, stats
 │   ├── build-rules.ts  # Shared placement/mount rules for hover, clicks and validation
@@ -133,7 +151,7 @@ Latest measured results:
 │   └── style.css       # Design tokens, layout, responsive rules, motion
 ├── AERO-DESIGN.md      # Buoyancy, wing/tail, drag and thrust design + acceptance matrix
 ├── STAGE-A-REPORT.md   # Engine, drivetrain, wheel and mounting design, sources, measurements
-├── tests/              # bun test: physics, power, mounting and aero checks
+├── tests/              # bun test: physics, power, mounting, aero, campaign data and solutions
 ├── assets/fonts/       # Fredoka woff2
 ├── screenshots/        # Real runtime screenshots used above
 ├── server.js           # Static server for dist/
@@ -148,7 +166,9 @@ Latest measured results:
 - The physics world advances in fixed 1/60s steps; rendering only interpolates the camera, so results do not depend on refresh rate.
 - Engines are rated at 4/8/16 N·m, 136/352/896 W and 34/44/56 rad/s. Torque is shared across driven wheels, capped by the power curve at speed, and limited by tyre friction. Wheel drive shares are 0.55 (normal), 1.0 (powered), 0 (small idler); rolling resistance is 0.03 / 0.025 / 0.012. Propeller thrust is 10 / 22 / 40 and lift-fan thrust 34 / 58 / 92. Balloons are real buoyant bodies on 1.15 m tethers (43.3 N of buoyancy, 38.6 N net lift each), wings use a 14° stall airfoil with 0.75 m² area, the tail is a 0.90 m² stabiliser, and rockets push 55 N. The full aero model is in `AERO-DESIGN.md`; the power rules are in `STAGE-A-REPORT.md`.
 - Level terrain is a list of control points; `Terrain.height()` samples a cubic Catmull-Rom-style curve shared by rendering and collision.
-- Levels unlock in order: clearing the previous level (even with zero stars) writes progress. Progress key: `piggies-workshop/progress/v1`; language key: `piggies-workshop/lang/v1`.
+- Levels unlock in order: clearing the previous level (even with zero stars) writes progress. Progress key: `piggies-workshop/progress/v1`; language key: `piggies-workshop/lang/v1`; per-level builds key: `piggies-workshop/builds/v1`.
+- Each level declares three `goals`: finish, all three crates, and a third of kind `time` (seconds), `mass` (kg) or `parts` (count). The third star is checked against the run clock or the current build; mass and part budgets are shown before launch.
+- `RECOMMENDED_PRESSES` stores the manual presses the recommended solution expects (rocket, spring, detacher, TNT). The playability test replays them; the level hints tell the player the same keys.
 
 ## License
 

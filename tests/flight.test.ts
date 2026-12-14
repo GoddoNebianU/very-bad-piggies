@@ -1,22 +1,63 @@
 import { describe, expect, test } from "bun:test";
 import { Vec2 } from "planck";
-import { LEVELS } from "../src/levels";
-import { Terrain, assembleVehicle, stepVehicle } from "../src/physics";
+import {
+  LEVELS,
+  RECOMMENDED_PRESSES,
+  type PlacedPart,
+  type RecommendedPress,
+} from "../src/levels";
+import {
+  Terrain,
+  assembleVehicle,
+  engageDetachers,
+  releaseSprings,
+  stepVehicle,
+  triggerTnt,
+} from "../src/physics";
 
 const flat = (height: number) => new Terrain([[-40, height], [400, height]]);
 
+/** Stage A flight rig: six frames, two wings, a tail, a big engine and a rocket. */
+const FLIGHT_RIG: PlacedPart[] = [
+  { kind: "frame", col: 1, row: 2 },
+  { kind: "frame", col: 2, row: 2 },
+  { kind: "frame", col: 3, row: 2 },
+  { kind: "frame", col: 4, row: 2 },
+  { kind: "frame", col: 5, row: 2 },
+  { kind: "frame", col: 6, row: 2 },
+  { kind: "wheelPowered", col: 1, row: 3 },
+  { kind: "wheelPowered", col: 6, row: 3 },
+  { kind: "engineBig", col: 3, row: 2 },
+  { kind: "tail", col: 1, row: 1 },
+  { kind: "wing", col: 3, row: 1 },
+  { kind: "wing", col: 4, row: 1 },
+  { kind: "rocket", col: 5, row: 1 },
+];
+
 const simulate = (
   terrain: Terrain,
-  blueprint: (typeof LEVELS)[number]["blueprint"],
+  blueprint: PlacedPart[],
   spawnX: number,
   seconds: number,
   goalX: number,
+  presses: RecommendedPress[] = [],
   throttle = 1,
 ) => {
   const vehicle = assembleVehicle(blueprint, terrain, spawnX);
   const samples: Array<{ x: number; y: number; grounded: boolean; angle: number }> = [];
+  const fired = new Set<number>();
+  let rocketUntil = -Infinity;
   for (let step = 0; step < Math.round(seconds * 60); step++) {
-    stepVehicle(vehicle, terrain, throttle, false, 1 / 60);
+    const time = step / 60;
+    presses.forEach((press, index) => {
+      if (fired.has(index) || time < press.at) return;
+      fired.add(index);
+      if (press.action === "rocket") rocketUntil = time + 1.35;
+      if (press.action === "spring") releaseSprings(vehicle);
+      if (press.action === "detacher") engageDetachers(vehicle);
+      if (press.action === "tnt") triggerTnt(vehicle);
+    });
+    stepVehicle(vehicle, terrain, throttle, time < rocketUntil, 1 / 60);
     samples.push({ x: vehicle.x, y: vehicle.y, grounded: vehicle.grounded, angle: vehicle.angle });
     if (!Number.isFinite(vehicle.x) || !Number.isFinite(vehicle.y)) break;
     if (vehicle.x > goalX - 0.7) break;
@@ -27,7 +68,7 @@ const simulate = (
 describe("unpowered glide", () => {
   test("12 m/s glider loses less than 6.7 m over 20 m of horizontal travel", () => {
     const terrain = flat(-300);
-    const vehicle = assembleVehicle(LEVELS[3].blueprint, terrain, 1.4);
+    const vehicle = assembleVehicle(FLIGHT_RIG, terrain, 1.4);
 
     // Lift every dynamic body so the glider starts airborne with its wheels.
     for (let body = vehicle.world.getBodyList(); body; body = body.getNext()) {
@@ -57,9 +98,9 @@ describe("unpowered glide", () => {
 });
 
 describe("flight baseline", () => {
-  test("level 4 blueprint accelerates, pitches up, takes off and keeps flying", () => {
+  test("the flight rig accelerates, pitches up, takes off and keeps flying", () => {
     const terrain = flat(0);
-    const vehicle = assembleVehicle(LEVELS[3].blueprint, terrain, 1.4);
+    const vehicle = assembleVehicle(FLIGHT_RIG, terrain, 1.4);
     let contacted = false;
     let takeoffX: number | null = null;
     let maxClearance = 0;
@@ -90,7 +131,14 @@ describe("flight baseline", () => {
   test("every recommended blueprint still runs and reaches its goal", () => {
     for (const level of LEVELS) {
       const terrain = new Terrain(level.terrain);
-      const { vehicle, samples } = simulate(terrain, level.blueprint, level.spawnX, 20, level.goalX);
+      const { vehicle, samples } = simulate(
+        terrain,
+        level.blueprint,
+        level.spawnX,
+        60,
+        level.goalX,
+        RECOMMENDED_PRESSES[level.id] ?? [],
+      );
       expect(vehicle.telemetry.mass).toBeGreaterThan(0);
       expect(samples.length).toBeGreaterThan(0);
       for (const sample of samples) {

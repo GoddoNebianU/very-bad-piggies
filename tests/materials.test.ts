@@ -120,9 +120,8 @@ describe("structural materials", () => {
 describe("Sky Route", () => {
   const sky = LEVELS.find((level) => level.id === "sky-route")!;
 
-  test("loads after the four original levels with a sky inventory", () => {
-    expect(LEVELS[LEVELS.length - 1].id).toBe("sky-route");
-    expect(LEVELS.indexOf(sky)).toBe(4);
+  test("sits in the sky zone with a mixed-material inventory", () => {
+    expect(sky.zone).toBe("cloud-steps");
     expect(sky.goalX).toBeGreaterThan(sky.spawnX);
     expect(sky.terrain.length).toBeGreaterThan(2);
     expect(sky.stars.length).toBe(3);
