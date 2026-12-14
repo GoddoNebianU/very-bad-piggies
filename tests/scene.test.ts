@@ -56,6 +56,32 @@ describe("scene interaction in the simulation", () => {
     expect(Math.abs(vehicle.vx) + Math.abs(vehicle.vy)).toBeGreaterThan(0.1);
   });
 
+
+  test("gas lifts and water slows a falling cart", () => {
+    const frame: PlacedPart[] = [{ kind: "frame", col: 2, row: 2 }];
+    const gas = assembleVehicle(frame, flat(), 1.4, {
+      world: WORLDS.hell,
+      hazards: [{ kind: "gas", x: 1.4, y: 0, w: 4, h: 4, strength: 10 }],
+    });
+    const dry = assembleVehicle(frame, flat(), 1.4, { world: WORLDS.hell });
+    for (let step = 0; step < 30; step++) {
+      stepVehicle(gas, flat(), 0, false, 1 / 60);
+      stepVehicle(dry, flat(), 0, false, 1 / 60);
+    }
+    expect(gas.y).toBeGreaterThan(dry.y);
+
+    const water = assembleVehicle(frame, flat(), 1.4, {
+      world: WORLDS.hell,
+      hazards: [{ kind: "water", x: 1.4, y: 0, w: 4, h: 3, strength: 1 }],
+    });
+    const dryWater = assembleVehicle(frame, flat(), 1.4, { world: WORLDS.hell });
+    for (let step = 0; step < 30; step++) {
+      stepVehicle(water, flat(), 0, false, 1 / 60);
+      stepVehicle(dryWater, flat(), 0, false, 1 / 60);
+    }
+    expect(water.y).toBeGreaterThan(dryWater.y);
+  });
+
   test("lava burns a wooden frame off the chassis", () => {
     const parts: PlacedPart[] = [
       { kind: "frame", col: 2, row: 2 },

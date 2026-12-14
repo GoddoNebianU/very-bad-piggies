@@ -81,7 +81,7 @@ Run after the final edit:
 
 ```bash
 bun run check   # tsc --noEmit: pass
-bun test        # 79 pass, 0 fail, 13 files, 27,715 assertions
+bun test        # 80 pass, 0 fail, 13 files, 27,717 assertions
 bun run build   # 22 modules; JS 435.53 kB (115.37 gzip), CSS 27.45 kB (6.49 gzip)
 ```
 

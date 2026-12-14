@@ -138,7 +138,7 @@ bun run build   # vite build
 最近一次实测：
 
 - `bun run check`：通过，无 TypeScript 错误。
-- `bun test`：13 个文件共 79 项通过，覆盖动力路径、安装规则、引擎差异、气动、世界规则、燃料、程序、控制组、镜头、危险、战役数据和推荐解实测。关卡测试会带着世界规则和程序在固定步长物理里跑通每张推荐图纸，并断言到达终点、收齐三个星星箱、满足第三颗星条件。
+- `bun test`：13 个文件共 80 项通过，覆盖动力路径、安装规则、引擎差异、气动、世界规则、燃料、程序、控制组、镜头、危险、战役数据和推荐解实测。关卡测试会带着世界规则和程序在固定步长物理里跑通每张推荐图纸，并断言到达终点、收齐三个星星箱、满足第三颗星条件。
 - `bun run build`：22 个模块；JS 435.53 kB（gzip 115.37 kB）、CSS 27.45 kB（gzip 6.49 kB）、HTML 13.12 kB（gzip 3.54 kB）、Fredoka woff2 29.73 kB。
 - 在 Chromium 1280×720 与 390×844 手动验证语言开关：战役地图、车间、HUD、猪的笔记和结算弹窗都能 EN ↔ 中文 即时切换；刷新后保持选择，`document.documentElement.lang` 同步更新。
 - 世界与机制截图在 Chromium 1280×720 与 390×844 实跑：`world-earth.png`、`world-moon.png`、`world-mars.png`、`world-heaven.png`、`world-hell.png`、`aircraft.png`、`missile.png`、`fuel-refill.png`、`volcano.png`、`groups-camera.png`、`program-editor.png`，每张都有对应的 `-mobile` 版本。

@@ -141,7 +141,7 @@ bun run build   # vite build
 Latest measured results:
 
 - `bun run check`: passes with no TypeScript errors.
-- `bun test`: 79 passing tests across 13 files, including power-path, mounting, measured-engine, aero, world rules, fuel, programs, groups, camera, hazards, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics with its world and program, and asserts the finish, all three crates and the third star condition.
+- `bun test`: 80 passing tests across 13 files, including power-path, mounting, measured-engine, aero, world rules, fuel, programs, groups, camera, hazards, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics with its world and program, and asserts the finish, all three crates and the third star condition.
 - `bun run build`: 22 modules; JS 435.53 kB (115.37 kB gzip), CSS 27.45 kB (6.49 kB gzip), HTML 13.12 kB (3.54 kB gzip), Fredoka woff2 29.73 kB.
 - Language switch tested in Chromium at 1280×720 and 390×844: campaign map, workshop, HUD, coach, program editor and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
 - World and mechanic captures at 1280×720 and 390×844: `world-earth.png`, `world-moon.png`, `world-mars.png`, `world-heaven.png`, `world-hell.png`, `aircraft.png`, `missile.png`, `fuel-refill.png`, `volcano.png`, `groups-camera.png` and `program-editor.png`, each with a `-mobile` counterpart.
