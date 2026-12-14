@@ -1753,9 +1753,9 @@ html[lang="en"] .brand-zh {
   .build-dock {
     flex-direction: column;
     align-items: stretch;
-    gap: 4px;
+    gap: 3px;
     max-height: 34vh;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
     overflow: hidden;
   }
 
@@ -1770,7 +1770,7 @@ html[lang="en"] .brand-zh {
     grid-template-rows: auto auto auto auto;
     align-items: center;
     column-gap: 6px;
-    row-gap: 4px;
+    row-gap: 3px;
   }
 
   .build-dock .palette-head {
@@ -1884,9 +1884,22 @@ html[lang="en"] .brand-zh {
     grid-column: 1 / -1;
     grid-row: 4;
     margin: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
+    flex-wrap: wrap;
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .build-dock .stat-chip {
+    padding: 1px 4px;
+  }
+
+  .build-dock .stat-key {
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+
+  .build-dock .stat-chip strong {
+    font-size: 10.5px;
   }
 
   .build-dock .dock-actions {
@@ -2008,6 +2021,12 @@ html[lang="en"] .brand-zh {
     top: 60px;
   }
 
+  /* The build rail sits over the right side in landscape, so the level card
+     stops before it instead of running underneath. */
+  body[data-mode="build"] .hud-card {
+    width: min(540px, calc(100vw - min(320px, 46vw) - 48px));
+  }
+
   .dock {
     padding-block: 7px calc(7px + env(safe-area-inset-bottom));
   }
@@ -2055,7 +2074,7 @@ html[lang="en"] .brand-zh {
     left: auto;
     right: 0;
     bottom: 0;
-    width: min(280px, 46vw);
+    width: min(320px, 46vw);
     max-height: none;
     flex-direction: column;
     align-items: stretch;
@@ -2075,7 +2094,6 @@ html[lang="en"] .brand-zh {
       "coach rotate"
       "tabs tabs"
       "inventory inventory"
-      "sheet sheet"
       "groups groups"
       "stats stats";
     align-items: center;
@@ -2144,11 +2162,7 @@ html[lang="en"] .brand-zh {
   }
 
   .build-dock .part-sheet {
-    grid-area: sheet;
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
+    display: none;
   }
 
   .build-dock .build-groups {
@@ -2167,9 +2181,22 @@ html[lang="en"] .brand-zh {
   .build-dock .build-stats {
     grid-area: stats;
     margin: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
+    flex-wrap: wrap;
+    gap: 4px;
+    overflow: visible;
+  }
+
+  .build-dock .stat-chip {
+    padding: 1px 4px;
+  }
+
+  .build-dock .stat-key {
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+
+  .build-dock .stat-chip strong {
+    font-size: 10.5px;
   }
 
   .build-dock .dock-actions {
@@ -2211,16 +2238,19 @@ details:not([open]) > :not(summary) {
     order: 0;
     width: 100%;
     margin: 0;
-    flex-wrap: nowrap;
-    gap: 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    flex-wrap: wrap;
+    gap: 6px;
+    overflow: visible;
   }
 
   .run-dock .run-groups,
   .run-dock .camera-controls {
     flex: none;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+  }
+
+  .run-dock .camera-controls {
+    width: 100%;
   }
 
   .run-dock .group-chip {
@@ -2244,21 +2274,16 @@ details:not([open]) > :not(summary) {
     display: none;
   }
 
-  .build-dock .part-sheet > * {
-    flex: none;
-  }
-
   .run-dock .run-extra {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: visible;
   }
 
   .run-dock .run-groups,
   .run-dock .camera-controls {
     flex: none;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .run-dock .group-chip {

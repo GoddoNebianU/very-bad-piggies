@@ -31,6 +31,7 @@ interface DockReport {
   dock: Rect;
   overflow: string[];
   outside: string[];
+  escaped: string[];
   small: string[];
 }
 
@@ -118,6 +119,17 @@ const inspectDock = (page: Page, selector: string, scrollers: string) =>
       const overflow: string[] = [];
       const outside: string[] = [];
       const small: string[] = [];
+      const escaped: string[] = [];
+      if (
+        dockRect.left < -0.5 ||
+        dockRect.right > window.innerWidth + 0.5 ||
+        dockRect.top < -0.5 ||
+        dockRect.bottom > window.innerHeight + 0.5
+      ) {
+        escaped.push(
+          `dock [${dockRect.left.toFixed(1)},${dockRect.top.toFixed(1)},${dockRect.right.toFixed(1)},${dockRect.bottom.toFixed(1)}]`,
+        );
+      }
       for (const node of dock.querySelectorAll<Visible>("*")) {
         if (!isVisible(node)) continue;
         const rect = node.getBoundingClientRect();
@@ -145,6 +157,18 @@ const inspectDock = (page: Page, selector: string, scrollers: string) =>
           );
         }
 
+        if (
+          visible &&
+          (visible.left < -0.5 ||
+            visible.right > window.innerWidth + 0.5 ||
+            visible.top < -0.5 ||
+            visible.bottom > window.innerHeight + 0.5)
+        ) {
+          escaped.push(
+            `${label(node)} [${visible.left.toFixed(1)},${visible.top.toFixed(1)},${visible.right.toFixed(1)},${visible.bottom.toFixed(1)}]`,
+          );
+        }
+
         if (node.tagName === "BUTTON" && (rect.width < 43.5 || rect.height < 43.5)) {
           small.push(`${label(node)} ${rect.width.toFixed(1)}x${rect.height.toFixed(1)}`);
         }
@@ -154,6 +178,7 @@ const inspectDock = (page: Page, selector: string, scrollers: string) =>
         dock: { x: dockRect.x, y: dockRect.y, w: dockRect.width, h: dockRect.height },
         overflow,
         outside,
+        escaped,
         small,
       } satisfies DockReport;
     },
@@ -208,13 +233,12 @@ describe("build screen layout on phones", () => {
       try {
         await openBuild(page, width, height);
 
-        const buildDock = await inspectDock(
-          page,
-          "#buildDock",
-          "#partTabs, #inventory, #partSheet, #buildGroups, #buildStats",
-        );
+        // Only the part-category and part strips scroll sideways. Everything
+        // else in the dock, the stats line included, must fit without a cut.
+        const buildDock = await inspectDock(page, "#buildDock", "#partTabs, #inventory");
         expect(buildDock.overflow).toEqual([]);
         expect(buildDock.outside).toEqual([]);
+        expect(buildDock.escaped).toEqual([]);
         expect(buildDock.small).toEqual([]);
         if (portrait) {
           expect(buildDock.dock.h).toBeLessThanOrEqual(height * 0.34 + 0.5);
@@ -287,14 +311,13 @@ describe("build screen layout on phones", () => {
         await page.locator("#launchBtn").click();
         await page.waitForFunction(() => window.__piggies?.().mode === "run");
 
-        const runDock = await inspectDock(
-          page,
-          "#runDock",
-          ".run-actions, .run-extra, .run-groups, .camera-controls",
-        );
+        // Camera controls and group chips wrap inside the dock; only the
+        // action row may scroll sideways.
+        const runDock = await inspectDock(page, "#runDock", ".run-actions");
         expect(runDock.small).toEqual([]);
         expect(runDock.overflow).toEqual([]);
         expect(runDock.outside).toEqual([]);
+        expect(runDock.escaped).toEqual([]);
 
         if (runShot) {
           await page.waitForTimeout(250);
