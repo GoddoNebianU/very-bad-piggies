@@ -53,15 +53,30 @@ import {
   springReleaseImpulse,
   springPotential,
 } from "./devices";
-import { isDeviceKind, isEngineKind, isStructureKind, PARTS, type PartKind } from "./parts";
-import type { PlacedPart } from "./levels";
+import {
+  isEngineKind,
+  isStructureKind,
+  isWheelKind,
+  PARTS,
+  wheelRadius,
+  wheelRollingResistance,
+  type PartKind,
+  type WheelKind,
+} from "./parts";
+import { findSeat, findSeatIndex, type PlacedPart } from "./levels";
+import {
+  analyzeRuntime,
+  type PowerAnalysis,
+  type PowerPart,
+  type WheelMount,
+} from "./power";
 
 export { GRAVITY } from "./aero";
+export { findSeat };
 export const CELL = 0.62;
 export const WHEEL_RADIUS = 0.3;
 
 const FIXED_DT = 1 / 60;
-const ENGINE_WHEEL_SPEED = 48;
 const VERTICAL_THRUST = 58;
 const BALLOON_MASS = BALLOON_ENVELOPE_MASS + BALLOON_HELIUM_MASS;
 const VELOCITY_LIMIT = 46;
@@ -147,6 +162,9 @@ export interface LocalPart {
   destroyed: boolean;
   body?: Body;
   wheelBody?: Body;
+  wheelJoint?: RevoluteJoint;
+  wheelMount?: LocalPart;
+  wheelRadius: number;
   balloonBody?: Body;
   cupBody?: Body;
   spring?: SpringState;
@@ -184,6 +202,17 @@ export interface VehicleGraph {
 }
 
 export interface AeroTelemetry {
+  /** Drive torque delivered to the wheels, N·m. */
+  driveTorque: number;
+  /** Drive power available at the wheels, W. */
+  drivePower: number;
+  /** Ideal top speed from the engines and wheel radius, m/s. */
+  topSpeed: number;
+  drivenWheels: number;
+  blockedWheels: number;
+  powerSource: "pig" | "engine" | "none";
+  /** Mean tyre slip, m/s. */
+  slip: number;
   /** Chassis speed through the air, m/s. */
   airspeed: number;
   /** Mean wing angle of attack, radians. */
@@ -245,6 +274,9 @@ export interface Vehicle {
   graph: VehicleGraph;
   totalMass: number;
   telemetry: AeroTelemetry;
+  power: PowerAnalysis;
+  groundWheels: Set<LocalPart>;
+  seatIndex: number;
   accumulator: number;
   simTime: number;
   broken: number;
@@ -252,24 +284,6 @@ export interface Vehicle {
   bodyOwners: Map<Body, LocalPart>;
   contactImpulses: Map<LocalPart, number>;
   contactTnt: Set<LocalPart>;
-}
-
-export function findSeat(parts: PlacedPart[]): PlacedPart | null {
-  const structures = parts.filter((p) => isStructureKind(p.kind));
-  if (!structures.length) return null;
-  const taken = new Set(parts.map((p) => `${p.col},${p.row}`));
-  const devices = new Set(
-    parts.filter((p) => isDeviceKind(p.kind)).map((p) => `${p.col},${p.row}`),
-  );
-  const open = structures.filter(
-    (f) => !taken.has(`${f.col},${f.row - 1}`) && !devices.has(`${f.col},${f.row}`),
-  );
-  const clearTop = structures.filter((f) => !taken.has(`${f.col},${f.row - 1}`));
-  const pool = open.length ? open : clearTop.length ? clearTop : structures;
-  const avgCol = structures.reduce((sum, f) => sum + f.col, 0) / structures.length;
-  return [...pool].sort(
-    (a, b) => Math.abs(a.col - avgCol) - Math.abs(b.col - avgCol) || a.row - b.row,
-  )[0];
 }
 
 export function isConnected(parts: PlacedPart[]): boolean {
@@ -346,15 +360,15 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     active: true,
     attached: true,
     destroyed: false,
+    wheelRadius: isWheelKind(part.kind) ? wheelRadius(part.kind) : 0,
   }));
 
   let minBottom = Infinity;
   for (const part of localParts) {
     if (part.kind === "balloon" || part.kind === "rope") continue;
-    const half =
-      part.kind === "wheel"
-        ? WHEEL_RADIUS
-        : (partShape(part.kind)?.hy ?? 0.23);
+    const half = isWheelKind(part.kind)
+      ? wheelRadius(part.kind)
+      : (partShape(part.kind)?.hy ?? 0.23);
     minBottom = Math.min(minBottom, part.oy - half);
   }
   if (!Number.isFinite(minBottom)) minBottom = 0;
@@ -404,7 +418,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   };
 
   for (const part of localParts) {
-    if (part.kind === "wheel" || part.kind === "balloon" || part.kind === "rope") continue;
+    if (isWheelKind(part.kind) || part.kind === "balloon" || part.kind === "rope") continue;
     const x = spawnX + part.ox;
     const y = spawnY + part.oy;
     if (part.kind === "spring") {
@@ -466,17 +480,19 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
 
   const wheelJoints: RevoluteJoint[] = [];
   for (const part of localParts) {
-    if (part.kind !== "wheel") continue;
+    if (!isWheelKind(part.kind)) continue;
+    const radius = wheelRadius(part.kind);
     const wheelBody = world.createDynamicBody(Vec2(spawnX + part.ox, spawnY + part.oy), 0);
     wheelBody.setUserData({ role: "wheel", partId: part.nodeId });
-    wheelBody.createFixture(Circle(WHEEL_RADIUS), {
-      density: PARTS.wheel.mass / (Math.PI * WHEEL_RADIUS * WHEEL_RADIUS),
-      friction: 1.15,
+    wheelBody.createFixture(Circle(radius), {
+      density: PARTS[part.kind].mass / (Math.PI * radius * radius),
+      friction: PARTS[part.kind].friction ?? 1.15,
       restitution: 0.03,
     });
     wheelBody.setAngularDamping(0.07);
     wheelBody.setSleepingAllowed(false);
     part.wheelBody = wheelBody;
+    part.wheelRadius = radius;
     bodyOwners.set(wheelBody, part);
 
     let mount: LocalPart | undefined;
@@ -496,7 +512,11 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
           wheelBody.getPosition(),
         ),
       );
-      if (joint) wheelJoints.push(joint);
+      if (joint) {
+        wheelJoints.push(joint);
+        part.wheelJoint = joint;
+        part.wheelMount = mount;
+      }
     }
   }
 
@@ -600,16 +620,26 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     return part.body;
   };
 
+  // A spring may only be welded through its two ends.
+  const axialNeighbour = (part: LocalPart, col: number, row: number): boolean => {
+    if (part.kind !== "spring") return true;
+    const [dx, dy] = CUP_DIRS[part.quarter];
+    const dc = col - part.col;
+    const dr = row - part.row;
+    return (dc === dx && dr === dy) || (dc === -dx && dr === -dy);
+  };
+
   const linked = new Set<string>();
   for (const aPart of localParts) {
-    if (aPart.kind === "wheel" || aPart.kind === "balloon" || aPart.kind === "rope") continue;
+    if (isWheelKind(aPart.kind) || aPart.kind === "balloon" || aPart.kind === "rope") continue;
     for (const [col, row] of [
       [aPart.col + 1, aPart.row],
       [aPart.col, aPart.row + 1],
     ]) {
       const bPart = primaryInCell(col, row);
       if (!bPart || bPart === aPart) continue;
-      if (bPart.kind === "wheel" || bPart.kind === "balloon" || bPart.kind === "rope") continue;
+      if (isWheelKind(bPart.kind) || bPart.kind === "balloon" || bPart.kind === "rope") continue;
+      if (!axialNeighbour(aPart, col, row) || !axialNeighbour(bPart, aPart.col, aPart.row)) continue;
       const aBody = connectionBody(aPart, { col, row });
       const bBody = connectionBody(bPart, { col: aPart.col, row: aPart.row });
       weldBodies(
@@ -632,7 +662,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     const primary = list.find((part) => isStructureKind(part.kind)) ?? list[0];
     for (const part of list) {
       if (part === primary) continue;
-      if (part.kind === "wheel" || part.kind === "balloon" || part.kind === "rope") continue;
+      if (isWheelKind(part.kind) || part.kind === "balloon" || part.kind === "rope") continue;
       weldBodies(
         primary,
         part,
@@ -690,6 +720,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   }
 
   const seatCell = findSeat(parts);
+  const seatIndex = findSeatIndex(parts);
   let seat = { x: 0, y: 0.4 };
   if (seatCell) {
     seat = {
@@ -704,7 +735,7 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   )[0]?.body;
   if (!root) throw new Error("vehicle has no body");
 
-  const wheels = localParts.filter((p) => p.kind === "wheel");
+  const wheels = localParts.filter((p) => isWheelKind(p.kind));
   const balloons = localParts.filter((p) => p.kind === "balloon");
   const springs = localParts
     .filter((part) => part.spring)
@@ -715,6 +746,13 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
   totalMass = Math.max(0.2, totalMass);
 
   const telemetry: AeroTelemetry = {
+    driveTorque: 0,
+    drivePower: 0,
+    topSpeed: 0,
+    drivenWheels: 0,
+    blockedWheels: 0,
+    powerSource: "none",
+    slip: 0,
     airspeed: 0,
     aoa: 0,
     lift: 0,
@@ -763,6 +801,26 @@ export function assembleVehicle(parts: PlacedPart[], terrain: Terrain, spawnX: n
     graph: { nodes: localParts, welds, root, envelopeBodies: balloons.map((p) => p.balloonBody!) },
     totalMass,
     telemetry,
+    power: {
+      mass: totalMass,
+      sourceKind: "none",
+      sourceCount: 0,
+      sources: [],
+      torque: 0,
+      power: 0,
+      topSpeed: 0,
+      driveForce: 0,
+      acceleration: 0,
+      pathEfficiency: 0,
+      wheels: 0,
+      drivenWheels: 0,
+      wheelDrive: [],
+      blockedWheels: 0,
+      hasDrive: false,
+      engineWithoutDrive: false,
+    },
+    groundWheels: new Set(),
+    seatIndex,
     accumulator: 0,
     simTime: 0,
     broken: 0,
@@ -1152,17 +1210,49 @@ function refreshTopology(vehicle: Vehicle): void {
   vehicle.telemetry.broken = vehicle.broken;
   vehicle.telemetry.debrisCount = vehicle.debris.length;
   vehicle.telemetry.mass = vehicle.totalMass;
+  refreshPower(vehicle);
+}
+
+function refreshPower(vehicle: Vehicle): void {
+  const parts: PowerPart[] = vehicle.parts.map((part) => ({
+    kind: part.kind,
+    col: part.col,
+    row: part.row,
+    rot: part.quarter,
+  }));
+  const liveWelds: Array<{ a: number; b: number }> = [];
+  for (const edge of vehicle.welds) {
+    if (edge.broken) continue;
+    if (!edge.a.attached || !edge.b.attached || edge.a.destroyed || edge.b.destroyed) continue;
+    liveWelds.push({ a: edge.a.nodeId, b: edge.b.nodeId });
+  }
+  const mounts: WheelMount[] = [];
+  for (const wheel of vehicle.wheels) {
+    if (!wheel.attached || wheel.destroyed || !wheel.wheelMount) continue;
+    mounts.push({ index: wheel.nodeId, mounts: [wheel.wheelMount.nodeId] });
+  }
+  const seat = vehicle.parts[vehicle.seatIndex];
+  const seatIndex = seat && seat.attached && !seat.destroyed ? vehicle.seatIndex : -1;
+  vehicle.power = analyzeRuntime(
+    parts,
+    liveWelds,
+    mounts,
+    seatIndex,
+    (index) => {
+      const part = vehicle.parts[index];
+      return Boolean(part && part.attached && !part.destroyed);
+    },
+  );
+  const power = vehicle.power;
+  vehicle.telemetry.driveTorque = power.torque;
+  vehicle.telemetry.drivePower = power.power;
+  vehicle.telemetry.topSpeed = power.topSpeed;
+  vehicle.telemetry.drivenWheels = power.drivenWheels;
+  vehicle.telemetry.blockedWheels = power.blockedWheels;
+  vehicle.telemetry.powerSource = power.sourceKind;
 }
 
 const activeEngines = (vehicle: Vehicle) => vehicle.engines.filter((engine) => engine.active && !engine.destroyed);
-
-const engineDriveSign = (vehicle: Vehicle) => {
-  let sign = 0;
-  for (const engine of activeEngines(vehicle)) {
-    sign += [1, 0, -1, 0][engine.quarter] ?? 0;
-  }
-  return sign;
-};
 
 function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   const telemetry = vehicle.telemetry;
@@ -1198,7 +1288,7 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
       part.attached &&
       !part.destroyed &&
       part.body &&
-      part.kind !== "wheel" &&
+      !isWheelKind(part.kind) &&
       part.kind !== "balloon" &&
       part.kind !== "rope",
   );
@@ -1218,6 +1308,24 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
     const drag = quadraticDrag(air.x, air.y, WHEEL_DRAG_CDA);
     wheel.wheelBody.applyForceToCenter(Vec2(drag.x, drag.y), true);
     telemetry.drag += Math.hypot(drag.x, drag.y);
+  }
+
+  const rollingWheels = vehicle.groundWheels.size;
+  if (rollingWheels > 0) {
+    const normalLoad = (vehicle.totalMass * GRAVITY) / rollingWheels;
+    for (const wheel of vehicle.groundWheels) {
+      const body = wheel.wheelBody;
+      if (!body || !wheel.attached) continue;
+      const velocity = body.getLinearVelocity();
+      const speed = Math.hypot(velocity.x, velocity.y);
+      if (speed < 0.04) continue;
+      const resistance = wheelRollingResistance(wheel.kind as WheelKind) * normalLoad;
+      body.applyForceToCenter(
+        Vec2((-velocity.x / speed) * resistance, (-velocity.y / speed) * resistance),
+        true,
+      );
+      telemetry.drag += resistance;
+    }
   }
 
   for (const umbrella of vehicle.umbrellas) {
@@ -1245,18 +1353,33 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
     }
   }
 
-  const engines = activeEngines(vehicle).filter((engine) => engine.attached && engine.body);
-  const drive = engineDriveSign(vehicle);
-  const maxTorque = engines.reduce((sum, engine) => sum + (PARTS[engine.kind].torque ?? 0), 0);
-  const driven = vehicle.wheels.filter((wheel) => wheel.attached && wheel.wheelBody);
-  const torquePerWheel = driven.length ? maxTorque / driven.length : 0;
-  const motorSpeed = -ENGINE_WHEEL_SPEED * throttle * Math.sign(drive);
-  for (const joint of vehicle.wheelJoints) {
-    joint.enableMotor(drive !== 0 && throttle !== 0 && torquePerWheel > 0);
-    joint.setMotorSpeed(motorSpeed);
-    joint.setMaxMotorTorque(torquePerWheel);
+  const wheelPower = new Map(vehicle.power.wheelDrive.map((entry) => [entry.index, entry]));
+  let slipSum = 0;
+  let slipCount = 0;
+  for (const wheel of vehicle.wheels) {
+    const joint = wheel.wheelJoint;
+    const info = wheelPower.get(wheel.nodeId);
+    if (!joint || !info?.driven || !wheel.attached || !wheel.wheelBody || throttle === 0) {
+      joint?.enableMotor(false);
+      continue;
+    }
+    if (throttle < 0 && vehicle.vx > 0.5) {
+      joint.enableMotor(true);
+      joint.setMotorSpeed(0);
+      joint.setMaxMotorTorque(info.torque * 1.8);
+      continue;
+    }
+    const omega = Math.abs(wheel.wheelBody.getAngularVelocity());
+    const powerTorque = info.power / Math.max(0.8, omega);
+    joint.enableMotor(true);
+    joint.setMotorSpeed(-info.freeSpeed * throttle);
+    joint.setMaxMotorTorque(Math.max(0, Math.min(info.torque, powerTorque)));
+    slipSum += Math.abs(omega * wheel.wheelRadius - Math.abs(vehicle.vx));
+    slipCount++;
   }
+  telemetry.slip = slipCount ? slipSum / slipCount : 0;
 
+  const engines = activeEngines(vehicle).filter((engine) => engine.attached && engine.body);
   for (const engine of engines) {
     const body = engine.body;
     if (!body) continue;
@@ -1318,6 +1441,12 @@ function applyForces(vehicle: Vehicle, throttle: number, rocketOn: boolean) {
   telemetry.netBuoyancy = telemetry.buoyancy - activeBalloons.length * BALLOON_MASS * GRAVITY;
   telemetry.mass = vehicle.totalMass;
   telemetry.twr = vehicle.totalMass > 0 ? telemetry.thrust / (vehicle.totalMass * GRAVITY) : 0;
+  telemetry.driveTorque = vehicle.power.torque;
+  telemetry.drivePower = vehicle.power.power;
+  telemetry.topSpeed = vehicle.power.topSpeed;
+  telemetry.drivenWheels = vehicle.power.drivenWheels;
+  telemetry.blockedWheels = vehicle.power.blockedWheels;
+  telemetry.powerSource = vehicle.power.sourceKind;
 }
 
 function applySpringForces(vehicle: Vehicle): void {
@@ -1355,7 +1484,7 @@ function applySpringForces(vehicle: Vehicle): void {
 function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
   for (const part of vehicle.parts) {
     if (part.destroyed) continue;
-    if (part.kind === "wheel" && part.wheelBody) {
+    if (isWheelKind(part.kind) && part.wheelBody) {
       part.spin = part.wheelBody.getAngle() - vehicle.body.getAngle();
     }
   }
@@ -1374,6 +1503,7 @@ function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
   }
 
   let wheelContacts = 0;
+  vehicle.groundWheels.clear();
   for (let contact = vehicle.world.getContactList(); contact; contact = contact.getNext()) {
     if (!contact.isTouching()) continue;
     const bodyA = contact.getFixtureA().getBody();
@@ -1382,6 +1512,8 @@ function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
     const roleB = (bodyB.getUserData() as { role?: string } | null)?.role;
     if ((roleA === "wheel" && roleB === "terrain") || (roleB === "wheel" && roleA === "terrain")) {
       wheelContacts++;
+      const owner = vehicle.bodyOwners.get(roleA === "wheel" ? bodyA : bodyB);
+      if (owner) vehicle.groundWheels.add(owner);
     }
   }
   vehicle.wheelContacts = wheelContacts;
@@ -1392,9 +1524,7 @@ function syncVehicle(vehicle: Vehicle, terrain: Terrain) {
       const body = wheel.wheelBody;
       if (!body || !wheel.attached) return false;
       const position = body.getPosition();
-      return (
-        position.y - WHEEL_RADIUS <= terrain.height(position.x) + 0.04
-      );
+      return position.y - wheel.wheelRadius <= terrain.height(position.x) + 0.04;
     });
   }
 }

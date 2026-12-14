@@ -1,5 +1,5 @@
 import type { StringKey } from "./i18n";
-import { PART_ORDER, type PartKind } from "./parts";
+import { isDeviceKind, isStructureKind, PART_ORDER, type PartKind } from "./parts";
 
 export interface PlacedPart {
   kind: PartKind;
@@ -42,7 +42,19 @@ export const LEVELS: Level[] = [
     hintKey: "level.mud-run.hint",
     goalX: 52,
     spawnX: 1.4,
-    inventory: { frame: 4, wheel: 2, engine: 1, tnt: 1, spring: 1, detacher: 1, rope: 1 },
+    inventory: {
+      frame: 4,
+      wheel: 2,
+      wheelSmall: 1,
+      wheelPowered: 1,
+      engineSmall: 1,
+      engine: 1,
+      engineBig: 1,
+      tnt: 1,
+      spring: 1,
+      detacher: 1,
+      rope: 1,
+    },
     terrain: [
       [-12, 0],
       [0, 0],
@@ -82,6 +94,8 @@ export const LEVELS: Level[] = [
     inventory: {
       frame: 6,
       wheel: 2,
+      wheelSmall: 1,
+      wheelPowered: 1,
       engineSmall: 1,
       engine: 1,
       engineBig: 1,
@@ -140,6 +154,8 @@ export const LEVELS: Level[] = [
     inventory: {
       frame: 6,
       wheel: 2,
+      wheelSmall: 1,
+      wheelPowered: 1,
       engineSmall: 1,
       engine: 1,
       engineBig: 1,
@@ -199,6 +215,8 @@ export const LEVELS: Level[] = [
     inventory: {
       frame: 6,
       wheel: 2,
+      wheelSmall: 1,
+      wheelPowered: 2,
       engineSmall: 1,
       engine: 1,
       engineBig: 1,
@@ -240,8 +258,8 @@ export const LEVELS: Level[] = [
       { kind: "frame", col: 4, row: 2 },
       { kind: "frame", col: 5, row: 2 },
       { kind: "frame", col: 6, row: 2 },
-      { kind: "wheel", col: 1, row: 3 },
-      { kind: "wheel", col: 6, row: 3 },
+      { kind: "wheelPowered", col: 1, row: 3 },
+      { kind: "wheelPowered", col: 6, row: 3 },
       { kind: "engineBig", col: 3, row: 2 },
       { kind: "tail", col: 1, row: 1 },
       { kind: "wing", col: 3, row: 1 },
@@ -262,6 +280,8 @@ export const LEVELS: Level[] = [
       ballast: 2,
       glass: 3,
       wheel: 2,
+      wheelSmall: 1,
+      wheelPowered: 1,
       engineSmall: 1,
       engine: 1,
       engineBig: 1,
@@ -317,3 +337,32 @@ export const LEVELS: Level[] = [
 
 export const AVAILABLE_PARTS = (level: Level): PartKind[] =>
   PART_ORDER.filter((kind) => (level.inventory[kind] ?? 0) > 0);
+
+/** Index of the structural cell the pig rides on, or -1 when there is none. */
+export const findSeatIndex = (parts: PlacedPart[]): number => {
+  const structures = parts
+    .map((part, index) => ({ part, index }))
+    .filter(({ part }) => isStructureKind(part.kind));
+  if (!structures.length) return -1;
+  const taken = new Set(parts.map((p) => `${p.col},${p.row}`));
+  const devices = new Set(
+    parts
+      .filter((part) => isDeviceKind(part.kind))
+      .map((part) => `${part.col},${part.row}`),
+  );
+  const open = structures.filter(
+    ({ part }) => !taken.has(`${part.col},${part.row - 1}`) && !devices.has(`${part.col},${part.row}`),
+  );
+  const clearTop = structures.filter(({ part }) => !taken.has(`${part.col},${part.row - 1}`));
+  const pool = open.length ? open : clearTop.length ? clearTop : structures;
+  const avgCol = structures.reduce((sum, { part }) => sum + part.col, 0) / structures.length;
+  return [...pool].sort(
+    (a, b) =>
+      Math.abs(a.part.col - avgCol) - Math.abs(b.part.col - avgCol) || a.part.row - b.part.row,
+  )[0].index;
+};
+
+export const findSeat = (parts: PlacedPart[]): PlacedPart | null => {
+  const index = findSeatIndex(parts);
+  return index >= 0 ? parts[index] : null;
+};

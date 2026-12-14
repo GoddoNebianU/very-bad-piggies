@@ -19,6 +19,8 @@ export type StructureKind = "frame" | "metal" | "ballast" | "glass";
 export type PartKind =
   | StructureKind
   | "wheel"
+  | "wheelSmall"
+  | "wheelPowered"
   | "engineSmall"
   | "engine"
   | "engineBig"
@@ -32,7 +34,8 @@ export type PartKind =
   | "detacher"
   | "rope";
 
-export type DeviceKind = Exclude<PartKind, StructureKind | "wheel">;
+export type WheelKind = "wheel" | "wheelSmall" | "wheelPowered";
+export type DeviceKind = Exclude<PartKind, StructureKind | WheelKind>;
 export type EngineKind = "engineSmall" | "engine" | "engineBig";
 export type PartCategory = "structure" | "power" | "aero" | "gear";
 
@@ -41,9 +44,22 @@ export interface PartDef {
   nameKey: StringKey;
   hintKey: StringKey;
   mass: number;
+  /** Rated drive torque at the axle, N·m. */
   torque?: number;
+  /** Rated mechanical power, W. */
+  power?: number;
+  /** Free-running axle speed, rad/s. */
+  freeSpeed?: number;
   vertical?: number;
   propThrust?: number;
+  /** Wheel radius, m. */
+  radius?: number;
+  /** Tyre/ground friction coefficient. */
+  friction?: number;
+  /** Fraction of axle torque this wheel can put down (0 = idler). */
+  driveRatio?: number;
+  /** Rolling-resistance coefficient. */
+  rollingResistance?: number;
   /** Collision half extents, m. Omitted for wheels, balloons, and ropes. */
   hx?: number;
   hy?: number;
@@ -59,9 +75,11 @@ export const PART_ORDER: PartKind[] = [
   "ballast",
   "glass",
   "wheel",
+  "wheelSmall",
   "engineSmall",
   "engine",
   "engineBig",
+  "wheelPowered",
   "balloon",
   "rocket",
   "umbrella",
@@ -88,9 +106,11 @@ export const PART_CATEGORY: Record<PartKind, PartCategory> = {
   ballast: "structure",
   glass: "structure",
   wheel: "structure",
+  wheelSmall: "structure",
   engineSmall: "power",
   engine: "power",
   engineBig: "power",
+  wheelPowered: "power",
   balloon: "aero",
   wing: "aero",
   tail: "aero",
@@ -105,11 +125,27 @@ export const PART_CATEGORY: Record<PartKind, PartCategory> = {
 export const isStructureKind = (kind: PartKind): kind is StructureKind =>
   kind === "frame" || kind === "metal" || kind === "ballast" || kind === "glass";
 
+export const isWheelKind = (kind: PartKind): kind is WheelKind =>
+  kind === "wheel" || kind === "wheelSmall" || kind === "wheelPowered";
+
 export const isDeviceKind = (kind: PartKind): kind is DeviceKind =>
-  !isStructureKind(kind) && kind !== "wheel";
+  !isStructureKind(kind) && !isWheelKind(kind);
 
 export const isEngineKind = (kind: PartKind): kind is EngineKind =>
   kind === "engineSmall" || kind === "engine" || kind === "engineBig";
+
+/** Whether a part can carry torque between neighbouring structural cells. */
+export const isPowerConductor = (kind: PartKind): boolean =>
+  kind === "frame" || kind === "metal" || kind === "ballast" || kind === "spring";
+
+/** A vertical engine is a lift fan and does not drive the wheels. */
+export const isDriveEngine = (kind: PartKind, quarter: number): kind is EngineKind =>
+  isEngineKind(kind) && quarter === 0;
+
+export const wheelRadius = (kind: WheelKind): number => PARTS[kind].radius ?? 0.3;
+export const wheelDriveRatio = (kind: WheelKind): number => PARTS[kind].driveRatio ?? 0;
+export const wheelRollingResistance = (kind: WheelKind): number =>
+  PARTS[kind].rollingResistance ?? 0.03;
 
 export const isTopMountedKind = (kind: PartKind): kind is "balloon" | "umbrella" | "wing" | "tail" =>
   kind === "balloon" || kind === "umbrella" || kind === "wing" || kind === "tail";
@@ -162,13 +198,39 @@ export const PARTS: Record<PartKind, PartDef> = {
     nameKey: "part.wheel.name",
     hintKey: "part.wheel.hint",
     mass: 0.6,
+    radius: 0.3,
+    friction: 1.15,
+    driveRatio: 0.55,
+    rollingResistance: 0.03,
+  },
+  wheelSmall: {
+    kind: "wheelSmall",
+    nameKey: "part.wheelSmall.name",
+    hintKey: "part.wheelSmall.hint",
+    mass: 0.35,
+    radius: 0.18,
+    friction: 1,
+    driveRatio: 0,
+    rollingResistance: 0.012,
+  },
+  wheelPowered: {
+    kind: "wheelPowered",
+    nameKey: "part.wheelPowered.name",
+    hintKey: "part.wheelPowered.hint",
+    mass: 0.9,
+    radius: 0.3,
+    friction: 1.35,
+    driveRatio: 1,
+    rollingResistance: 0.025,
   },
   engineSmall: {
     kind: "engineSmall",
     nameKey: "part.engineSmall.name",
     hintKey: "part.engineSmall.hint",
     mass: 0.55,
-    torque: 3,
+    torque: 4,
+    power: 136,
+    freeSpeed: 34,
     vertical: 34,
     propThrust: 10,
     hx: 0.23,
@@ -181,7 +243,9 @@ export const PARTS: Record<PartKind, PartDef> = {
     nameKey: "part.engine.name",
     hintKey: "part.engine.hint",
     mass: 0.85,
-    torque: 5,
+    torque: 8,
+    power: 352,
+    freeSpeed: 44,
     vertical: 58,
     propThrust: 22,
     hx: 0.23,
@@ -194,7 +258,9 @@ export const PARTS: Record<PartKind, PartDef> = {
     nameKey: "part.engineBig.name",
     hintKey: "part.engineBig.hint",
     mass: 1.25,
-    torque: 8.2,
+    torque: 16,
+    power: 896,
+    freeSpeed: 56,
     vertical: 92,
     propThrust: 40,
     hx: 0.23,
@@ -324,6 +390,19 @@ export const PART_ICONS: Record<PartKind, string> = {
     <circle cx="20" cy="20" r="7.4" fill="var(--paper)" stroke="currentColor" stroke-width="2"/>
     <circle cx="20" cy="20" r="2.3" fill="currentColor"/>
     <path d="M20 13.4v3.2M20 23.4v3.2M13.4 20h3.2M23.4 20h3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".5"/>
+  </svg>`,
+  wheelSmall: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <circle cx="20" cy="23" r="9.4" fill="#3a3026" stroke="currentColor" stroke-width="2.4"/>
+    <circle cx="20" cy="23" r="5.2" fill="var(--paper)" stroke="currentColor" stroke-width="1.9"/>
+    <circle cx="20" cy="23" r="1.7" fill="currentColor"/>
+    <path d="M20 15.5v3M20 27.5v3M12.5 23h3M24.5 23h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity=".5"/>
+  </svg>`,
+  wheelPowered: `<svg class="inv-icon" viewBox="0 0 40 40" aria-hidden="true" focusable="false">
+    <circle cx="20" cy="20" r="13" fill="#5d6663" stroke="currentColor" stroke-width="2.4"/>
+    <circle cx="20" cy="20" r="9.4" fill="none" stroke="var(--moss-2)" stroke-width="2.2"/>
+    <circle cx="20" cy="20" r="5.4" fill="var(--paper)" stroke="currentColor" stroke-width="1.9"/>
+    <path d="M20 15.6l2.1 3.6-2.1 1 1.7 2.9 3.6-2.1-1-1.8 3.7-.6-4.2-1.3-1.1-3.7z" fill="var(--moss-2)" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
+    <circle cx="20" cy="20" r="1.5" fill="currentColor"/>
   </svg>`,
   engineSmall: ENGINE_ICON(
     `<rect x="10" y="16" width="18" height="11" rx="3" fill="var(--moss-2)" stroke="currentColor" stroke-width="2.3"/>`,

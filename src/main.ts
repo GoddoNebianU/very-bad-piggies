@@ -1,4 +1,5 @@
 import { GameAudio } from "./audio";
+import { mountIssue, placementIssue } from "./build-rules";
 import { applyStaticI18n, getLocale, setLocale, t, type Locale, type StringKey } from "./i18n";
 import { AVAILABLE_PARTS, LEVELS, type Level, type PlacedPart } from "./levels";
 import {
@@ -8,13 +9,16 @@ import {
   isEngineKind,
   isStructureKind,
   isTopMountedKind,
+  isWheelKind,
   PARTS,
   PART_CATEGORY,
   PART_ICONS,
   ROT_LABELS,
+  wheelDriveRatio,
   type PartCategory,
   type PartKind,
 } from "./parts";
+import { analyzeBuild } from "./power";
 import {
   Terrain,
   assembleVehicle,
@@ -91,6 +95,7 @@ const progressPig = byId<HTMLElement>("progressPig");
 const buildDock = byId<HTMLElement>("buildDock");
 const inventory = byId<HTMLElement>("inventory");
 const buildTip = byId<HTMLElement>("buildTip");
+const buildStats = byId<HTMLElement>("buildStats");
 const partTabs = byId<HTMLElement>("partTabs");
 const rotateBtn = byId<HTMLButtonElement>("rotateBtn");
 const rotateLabel = byId<HTMLElement>("rotateLabel");
@@ -197,7 +202,7 @@ const topAt = (cell: { col: number; row: number }) =>
   parts.find((part) => isTopMountedKind(part.kind) && part.col === cell.col && part.row === cell.row);
 
 const wheelAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => part.kind === "wheel" && part.col === cell.col && part.row === cell.row);
+  parts.find((part) => isWheelKind(part.kind) && part.col === cell.col && part.row === cell.row);
 
 const rocketAt = (cell: { col: number; row: number }) =>
   parts.find((part) => part.kind === "rocket" && part.col === cell.col && part.row === cell.row);
@@ -225,11 +230,6 @@ const adjacentStructure = (cell: { col: number; row: number }, structures = new 
     structures.has(cellKey(cell.col + dx, cell.row + dy)),
   );
 
-const structureBelow = (cell: { col: number; row: number }) =>
-  parts.some(
-    (part) => isStructureKind(part.kind) && part.col === cell.col && part.row === cell.row + 1,
-  );
-
 const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
   const structures: PlacedPart[] = [];
   const structureCells = new Set<string>();
@@ -248,7 +248,7 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
       if (structureCells.has(key)) continue;
       structureCells.add(key);
       structures.push({ ...part, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
-    } else if (part.kind === "wheel") {
+    } else if (isWheelKind(part.kind)) {
       const key = cellKey(part.col, part.row);
       if (wheelCells.has(key)) continue;
       wheelCells.add(key);
@@ -320,16 +320,17 @@ const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
     result.push(wheel);
   }
 
-  const occupiedCells = new Set(result.map((part) => cellKey(part.col, part.row)));
+  const mounted = result.filter((part) => part.kind === "rope" || mountIssue(result, part) === null);
+  const occupiedCells = new Set(mounted.map((part) => cellKey(part.col, part.row)));
   for (const rope of ropes) {
     const start = cellKey(rope.col, rope.row);
     const end = cellKey(rope.linkCol!, rope.linkRow!);
     if (start === end) continue;
     if (!occupiedCells.has(start) || !occupiedCells.has(end)) continue;
-    result.push(rope);
+    mounted.push(rope);
   }
 
-  return result;
+  return mounted;
 };
 
 const partsInCategory = (category: PartCategory) =>
@@ -592,7 +593,7 @@ const updateRotateButton = () => {
     rotateBtn.title = t("rotate.pickShort");
     return;
   }
-  if (selected === "wheel" || selected === "balloon") {
+  if (isWheelKind(selected) || selected === "balloon") {
     rotateBtn.setAttribute("aria-label", t("part.noDirection", { name: partName(selected) }));
     rotateBtn.title = t("part.noDirection", { name: partName(selected) });
     return;
@@ -615,6 +616,40 @@ const renderPartTabs = () => {
     .join("");
 };
 
+const renderStats = () => {
+  const power = analyzeBuild(parts);
+  const sourceName =
+    power.sourceKind === "pig"
+      ? t("stat.pig")
+      : power.sourceKind === "engine"
+        ? [...power.sources.reduce((counts, source) => {
+            if (source.kind !== "pig") counts.set(source.kind, (counts.get(source.kind) ?? 0) + 1);
+            return counts;
+          }, new Map<PartKind, number>())]
+            .map(([kind, count]) => `${partName(kind)} ×${count}`)
+            .join(" + ")
+        : t("stat.noSource");
+  const chip = (label: string, value: string, warn = false) =>
+    `<span class="stat-chip${warn ? " is-warn" : ""}"><span class="stat-key">${label}</span><strong>${value}</strong></span>`;
+  const driven =
+    power.wheels === 0
+      ? t("stat.noWheels")
+      : power.hasDrive
+        ? `${power.drivenWheels}/${power.wheels}`
+        : power.engineWithoutDrive
+          ? t("stat.engineBlocked")
+          : t("stat.noDrive");
+  buildStats.innerHTML = [
+    chip(t("stat.source"), sourceName, !power.hasDrive),
+    chip(t("stat.power"), `${power.power.toFixed(0)} W`),
+    chip(t("stat.torque"), `${power.torque.toFixed(1)} N·m`),
+    chip(t("stat.topSpeed"), `${power.topSpeed.toFixed(1)} m/s`),
+    chip(t("stat.mass"), `${power.mass.toFixed(2)} kg`),
+    chip(t("stat.driven"), driven, !power.hasDrive),
+  ].join("");
+  buildStats.setAttribute("aria-label", t("stat.aria", { accel: power.acceleration.toFixed(1) }));
+};
+
 const renderInventory = () => {
   ensureCategory();
   const kinds = partsInCategory(activeCategory);
@@ -634,6 +669,7 @@ const renderInventory = () => {
   clearBtn.disabled = parts.length === 0;
   renderPartTabs();
   updateRotateButton();
+  renderStats();
 };
 
 const updateBuildTip = () => {
@@ -652,8 +688,8 @@ const updateBuildTip = () => {
     buildTip.textContent = t(PARTS[kind].hintKey);
     return;
   }
-  if (kind === "wheel") {
-    buildTip.textContent = t("build.tipWheel");
+  if (isWheelKind(kind)) {
+    buildTip.textContent = t(PARTS[kind].hintKey);
     return;
   }
   if (isEngineKind(kind)) {
@@ -843,40 +879,16 @@ const validateBuild = (): boolean => {
     return false;
   }
   const structural = parts.filter(
-    (part) => part.kind !== "wheel" && part.kind !== "balloon" && part.kind !== "rope",
+    (part) => !isWheelKind(part.kind) && part.kind !== "balloon" && part.kind !== "rope",
   );
   if (!isConnected(structural)) {
     toast(t("toast.framesConnected"));
     return false;
   }
-  for (const engine of parts.filter((part) => isEngineKind(part.kind))) {
-    if (!structureAt(engine)) {
-      toast(t("toast.engineInside", { name: partName(engine.kind) }));
-      return false;
-    }
-    const sameCell = parts.filter(
-      (part) => isEngineKind(part.kind) && part.col === engine.col && part.row === engine.row,
-    );
-    if (sameCell.length > 1) {
-      toast(t("toast.oneEngine"));
-      return false;
-    }
-  }
-  for (const top of parts.filter((part) => isTopMountedKind(part.kind))) {
-    if (structureAt(top) || !structureBelow(top)) {
-      toast(t("toast.topOutside", { name: partName(top.kind) }));
-      return false;
-    }
-  }
-  for (const rocket of parts.filter(
-    (part) =>
-      part.kind === "rocket" ||
-      part.kind === "tnt" ||
-      part.kind === "spring" ||
-      part.kind === "detacher",
-  )) {
-    if (structureAt(rocket) || !adjacentStructure(rocket)) {
-      toast(t("toast.gearEdge", { name: partName(rocket.kind) }));
+  for (const part of parts) {
+    const issue = mountIssue(parts, part);
+    if (issue) {
+      toast(t(issue, { name: partName(part.kind) }));
       return false;
     }
   }
@@ -888,16 +900,11 @@ const validateBuild = (): boolean => {
       return false;
     }
   }
-  for (const wheel of parts.filter((part) => part.kind === "wheel")) {
-    if (structureAt(wheel) || !adjacentStructure(wheel)) {
-      toast(t("toast.wheelEdge"));
-      return false;
-    }
-  }
   const hasRocket = parts.some((part) => part.kind === "rocket");
-  const hasEngine = parts.some((part) => isEngineKind(part.kind));
-  const hasWheel = parts.some((part) => part.kind === "wheel");
-  if (!hasRocket && (!hasEngine || !hasWheel)) {
+  const driveWheels = parts.filter(
+    (part) => isWheelKind(part.kind) && wheelDriveRatio(part.kind) > 0,
+  ).length;
+  if (!hasRocket && driveWheels === 0) {
     toast(t("toast.immobile"));
     return false;
   }
@@ -1404,7 +1411,7 @@ const addPart = (
       kind,
       col: cell.col,
       row: cell.row,
-      rot: kind === "wheel" || kind === "rope" ? 0 : placementRot,
+      rot: isWheelKind(kind) || kind === "rope" ? 0 : placementRot,
       ...(link ? { linkCol: link.col, linkRow: link.row } : {}),
     },
   ];
@@ -1414,6 +1421,13 @@ const addPart = (
   if (remaining(kind) === 0) selected = firstAvailableInCategory(activeCategory);
   renderInventory();
   updateBuildTip();
+};
+
+const rejectPlacement = (kind: PartKind, cell: { col: number; row: number }): boolean => {
+  const issue = placementIssue(parts, kind, cell.col, cell.row, placementRot);
+  if (!issue) return false;
+  toast(t(issue, { name: partName(kind) }));
+  return true;
 };
 
 const placeAt = (cell: { col: number; row: number }) => {
@@ -1508,15 +1522,12 @@ const placeAt = (cell: { col: number; row: number }) => {
       toast(t("toast.engineTakeBack"));
       return;
     }
-    if (!structure) {
-      toast(t("toast.mustInside", { name: partName(kind) }));
-      return;
-    }
+    if (rejectPlacement(kind, cell)) return;
     addPart(kind, cell);
     return;
   }
 
-  if (kind === "wheel" || kind === "rocket" || kind === "tnt" || kind === "spring" || kind === "detacher") {
+  if (isWheelKind(kind) || kind === "rocket" || kind === "tnt" || kind === "spring" || kind === "detacher") {
     if (wheel || rocket || gear || top) {
       removePart(wheel ?? rocket ?? gear ?? top!);
       return;
@@ -1525,10 +1536,7 @@ const placeAt = (cell: { col: number; row: number }) => {
       toast(t("toast.notInside", { name: partName(kind) }));
       return;
     }
-    if (!adjacentStructure(cell)) {
-      toast(t("toast.clipOutside", { name: partName(kind) }));
-      return;
-    }
+    if (rejectPlacement(kind, cell)) return;
     addPart(kind, cell);
     return;
   }
@@ -1542,10 +1550,7 @@ const placeAt = (cell: { col: number; row: number }) => {
       toast(t("toast.topNotInside", { name: partName(kind) }));
       return;
     }
-    if (!structureBelow(cell)) {
-      toast(t("toast.mountTop", { name: partName(kind) }));
-      return;
-    }
+    if (rejectPlacement(kind, cell)) return;
     addPart(kind, cell);
     return;
   }
@@ -1556,7 +1561,7 @@ const rotatePlacement = () => {
     toast(t("rotate.invalid"));
     return;
   }
-  if (selected === "wheel" || selected === "balloon" || selected === "rope") {
+  if (isWheelKind(selected) || selected === "balloon" || selected === "rope") {
     toast(t("rotate.wheelsBalloons"));
     return;
   }
@@ -1952,6 +1957,8 @@ window.__piggies = () => ({
     return { active: part.active, x: position?.x ?? null, y: position?.y ?? null };
   }) ?? [],
   wingState: vehicle?.wings.map((part) => ({ active: part.active })) ?? [],
+  buildPower: analyzeBuild(parts),
+  power: vehicle?.power ?? null,
   partCount: parts.length,
   bodyCount: vehicle?.telemetry.bodyCount ?? 0,
   weldCount: vehicle?.telemetry.weldCount ?? 0,

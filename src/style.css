@@ -855,6 +855,49 @@ html[lang="en"] .brand-zh {
   align-items: flex-start;
 }
 
+.build-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
+  background: #fcf6e8;
+  border: 1.5px solid rgba(44, 36, 27, 0.35);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.stat-key {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.stat-chip strong {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-chip.is-warn {
+  background: color-mix(in srgb, var(--tomato) 13%, var(--paper));
+  border-color: var(--tomato);
+}
+
+.stat-chip.is-warn strong {
+  color: var(--tomato);
+}
+
 .inv-tile {
   position: relative;
   display: flex;
