@@ -184,7 +184,7 @@ const goals = (time: number, third?: StarGoal): StarGoal[] => [
   third ?? { kind: "time", value: time },
 ];
 
-export const LEVELS: Level[] = [
+const definitions: Level[] = [
   // ---------- Chapter 1 · Earthworks ----------
   {
     id: "push-off",
@@ -193,7 +193,7 @@ export const LEVELS: Level[] = [
     blurbKey: "level.push-off.blurb",
     hintKey: "level.push-off.hint",
     tutorial: ["tutorial.pig", "tutorial.basics"],
-    goalX: 48,
+    goalX: 19,
     spawnX: 1.4,
     inventory: { frame: 3, wheel: 2, wheelSmall: 1 },
     terrain: [
@@ -208,11 +208,11 @@ export const LEVELS: Level[] = [
       [60, 1.15],
     ],
     stars: [
-      { x: 12, h: 1.3 },
-      { x: 26, h: 1.3 },
-      { x: 40, h: 1.3 },
+      { x: 5, h: 1.3 },
+      { x: 10, h: 1.3 },
+      { x: 15, h: 1.3 },
     ],
-    goals: goals(30),
+    goals: goals(14),
     blueprint: [
       { kind: "frame", col: 2, row: 2 },
       { kind: "frame", col: 3, row: 2 },
@@ -994,6 +994,11 @@ export const LEVELS: Level[] = [
       { x: 38, h: 1.5 },
     ],
     goals: goals(17),
+    // Pitch up just before touchdown so the wheels meet the slope first.
+    program: [
+      { action: "coast", duration: 2.4 },
+      { action: "turn", duration: 0.5, power: 0.55, direction: 1 },
+    ],
     blueprint: [
       { kind: "frame", col: 2, row: 2 },
       { kind: "frame", col: 3, row: 2 },
@@ -1253,16 +1258,17 @@ export const LEVELS: Level[] = [
   },
 ];
 
+// The menu, unlock checks and "Next" must all use the same order.
+const byId = new Map(definitions.map(level => [level.id, level]));
+export const LEVELS = CHAPTERS.flatMap(chapter => chapter.levelIds.map(id => {
+  const level = byId.get(id);
+  if (!level) throw new Error(`Unknown level ${id} in chapter ${chapter.id}`);
+  return level;
+}));
 export const LEVEL_INDEX = new Map(LEVELS.map((level, index) => [level.id, index]));
 
-export const CHAPTER_LEVELS = (chapter: ChapterId): Array<{ level: Level; index: number }> => {
-  const chapterDef = CHAPTERS.find((entry) => entry.id === chapter);
-  if (!chapterDef) return [];
-  const order = new Map(chapterDef.levelIds.map((id, index) => [id, index]));
-  return LEVELS.map((level, index) => ({ level, index }))
-    .filter((entry) => order.has(entry.level.id))
-    .sort((a, b) => (order.get(a.level.id) ?? 0) - (order.get(b.level.id) ?? 0));
-};
+export const CHAPTER_LEVELS = (chapter: ChapterId) =>
+  LEVELS.map((level, index) => ({ level, index })).filter(({ level }) => chapterOfLevel(level).id === chapter);
 
 export const AVAILABLE_PARTS = (level: Level): PartKind[] =>
   PART_ORDER.filter((kind) => (level.inventory[kind] ?? 0) > 0);
@@ -1296,11 +1302,10 @@ export const findSeat = (parts: PlacedPart[]): PlacedPart | null => {
   return index >= 0 ? parts[index] : null;
 };
 
-/** A level opens when it is first, or the previous level has any saved result. */
-export const isLevelUnlocked = (
-  index: number,
-  progress: Record<string, unknown>,
-): boolean => index === 0 || Object.prototype.hasOwnProperty.call(progress, LEVELS[index - 1].id);
+/** Keep completed levels playable even when an older save used a different chapter order. */
+export const isLevelUnlocked = (index: number, progress: Record<string, unknown>): boolean =>
+  Boolean(LEVELS[index]) && (index === 0 || Object.hasOwn(progress, LEVELS[index].id) ||
+    Object.hasOwn(progress, LEVELS[index - 1].id));
 
 export interface RecommendedPress {
   at: number;
@@ -1314,6 +1319,5 @@ export interface RecommendedPress {
 export const RECOMMENDED_PRESSES: Record<string, RecommendedPress[]> = {
   "spring-launch": [{ at: 0.8, action: "spring" }],
   "rust-finale": [{ at: 0.8, action: "spring" }],
-  "rocket-hop": [{ at: 1.0, action: "rocket" }],
-  "sky-finale": [{ at: 1.0, action: "rocket" }],
+  "rocket-hop": [{ at: 3.0, action: "rocket" }],
 };

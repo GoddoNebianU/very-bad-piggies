@@ -1,21 +1,24 @@
+import { advanceRun, createRun, evaluateGoals, igniteRocket, type Run, type WorldStar } from "./run";
+import { drawMenuScene } from "./menu-scene";
+import { currentChapter, renderChapter, starSvg } from "./campaign";
 import { GRAVITY, ROCKET_THRUST, balloonNetLift } from "./aero";
 import { GameAudio } from "./audio";
-import { mountIssue, placementIssue } from "./build-rules";
-import { panCamera, resetCamera, rotateCamera, zoomCamera } from "./camera";
-import {
-  adjustDuration,
-  cycleAction,
-  normalizeProgram,
-  type ProgramStep,
-} from "./program";
+import { runFraming, panCamera, resetCamera, rotateCamera, zoomCamera } from "./camera";
+import type { ProgramStep } from "./program";
+import { createProgramEditor } from "./program-editor";
 import { groupCounts, groupHue, toggleGroup } from "./groups";
-import { normalizeGroup } from "./groups";
+import { bindInventoryDrag } from "./inventory-drag";
+import {
+  applyEdit, availableMounts, canRotate, launchIssue, DesignHistory, planEdit, restoreBuild,
+  type BuildTools, type Cell, type Design,
+} from "./workshop";
+import {
+  loadBuilds, loadPrograms, loadProgress, loadSound, persistBuilds, persistPrograms, saveProgress, saveSound,
+} from "./storage";
 import { applyStaticI18n, getLocale, setLocale, t, type Locale, type StringKey } from "./i18n";
 import {
   AVAILABLE_PARTS,
   CHAPTERS,
-  CHAPTER_LEVELS,
-  FOCUS_KEYS,
   GRID_COLS,
   GRID_ROWS,
   LEVELS,
@@ -30,17 +33,12 @@ import {
   CATEGORY_LABEL,
   CATEGORY_ORDER,
   isDeviceKind,
-  isEdgeMountedKind,
   isEngineKind,
-  isPropulsorKind,
   isStructureKind,
-  isThrusterKind,
-  isTopMountedKind,
   isWheelKind,
   PARTS,
   PART_CATEGORY,
   PART_ICONS,
-  PART_ORDER,
   ROT_LABELS,
   wheelDriveRatio,
   type PartCategory,
@@ -52,10 +50,8 @@ import {
   assembleVehicle,
   cutRopes,
   engageDetachers,
-  isConnected,
   releaseSprings,
   seatWorld,
-  stepVehicle,
   triggerTnt,
   vehiclePoint,
   vehicleSceneEvents,
@@ -64,37 +60,22 @@ import {
 import {
   cellAt,
   drawBuild,
-  drawMenuScene,
   drawWorld,
   getBuildLayout,
   type Insets,
   type Particle,
-  type WorldStar,
 } from "./render";
 
 type Mode = "menu" | "build" | "run";
 
-interface RunState {
-  time: number;
-  stars: WorldStar[];
+interface RunState extends Run {
   particles: Particle[];
-  rocketLeft: number;
-  rocketOn: boolean;
-  rocketUsed: boolean;
   status: "running" | "won" | "lost";
   loseReasonKey: StringKey | null;
   resultShown: boolean;
   dustCooldown: number;
   smokeCooldown: number;
-  hintShown: boolean;
-  lowSpeedTime: number;
-  flipTime: number;
 }
-
-const STORAGE_PROGRESS = "piggies-workshop/progress/v1";
-const STORAGE_SOUND = "piggies-workshop/sound/v1";
-const STORAGE_BUILDS = "piggies-workshop/builds/v1";
-const STORAGE_PROGRAMS = "piggies-workshop/programs/v1";
 
 const byId = <T extends Element = HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -113,6 +94,13 @@ const levelDeck = byId<HTMLElement>("levelDeck");
 const soundBtn = byId<HTMLButtonElement>("soundBtn");
 const soundLabel = byId<HTMLElement>("soundLabel");
 const soundWave = byId<SVGPathElement>("soundWave");
+const groupsBtn = byId<HTMLButtonElement>("groupsBtn");
+const cameraBtn = byId<HTMLButtonElement>("cameraBtn");
+const cameraControls = byId("cameraControls");
+const pauseBtn = byId<HTMLButtonElement>("pauseBtn");
+const pauseDialog = byId<HTMLDialogElement>("pauseDialog");
+const helpBtn = byId<HTMLButtonElement>("helpBtn");
+const helpDialog = byId<HTMLDialogElement>("helpDialog");
 const menuBtn = byId<HTMLButtonElement>("menuBtn");
 const hud = byId<HTMLElement>("hud");
 const hudNum = byId<HTMLElement>("hudNum");
@@ -131,6 +119,8 @@ const buildStats = byId<HTMLElement>("buildStats");
 const partTabs = byId<HTMLElement>("partTabs");
 const rotateBtn = byId<HTMLButtonElement>("rotateBtn");
 const rotateLabel = byId<HTMLElement>("rotateLabel");
+const undoBtn = byId<HTMLButtonElement>("undoBtn");
+const redoBtn = byId<HTMLButtonElement>("redoBtn");
 const clearBtn = byId<HTMLButtonElement>("clearBtn");
 const blueprintBtn = byId<HTMLButtonElement>("blueprintBtn");
 const launchBtn = byId<HTMLButtonElement>("launchBtn");
@@ -159,10 +149,11 @@ const coachList = byId<HTMLElement>("coachList");
 const partSheet = byId<HTMLElement>("partSheet");
 const buildGroups = byId<HTMLElement>("buildGroups");
 const programPanel = byId<HTMLDetailsElement>("programPanel");
-const programSteps = byId<HTMLElement>("programSteps");
-const programSummary = byId<HTMLElement>("programSummary");
-const programAdd = byId<HTMLButtonElement>("programAdd");
-const programClear = byId<HTMLButtonElement>("programClear");
+const renderProgram = createProgramEditor(programPanel, steps => {
+  editHistory.record({ parts, program });
+  applyDesign({ parts, program: steps });
+  audio.click();
+});
 const runGroups = byId<HTMLElement>("runGroups");
 const camZoomIn = byId<HTMLButtonElement>("camZoomIn");
 const camZoomOut = byId<HTMLButtonElement>("camZoomOut");
@@ -176,116 +167,7 @@ motionQuery.addEventListener("change", (event) => {
   reducedMotion = event.matches;
 });
 
-const loadProgress = (): Record<string, number> => {
-  try {
-    const raw = localStorage.getItem(STORAGE_PROGRESS);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const result: Record<string, number> = {};
-    for (const level of LEVELS) {
-      const value = (parsed as Record<string, unknown>)[level.id];
-      if (typeof value === "number" && Number.isFinite(value)) {
-        result[level.id] = Math.min(3, Math.max(0, Math.floor(value)));
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-};
-
-const loadSound = (): boolean => {
-  try {
-    return localStorage.getItem(STORAGE_SOUND) !== "off";
-  } catch {
-    return true;
-  }
-};
-
-const isPartKind = (value: unknown): value is PartKind =>
-  typeof value === "string" && (PART_ORDER as readonly string[]).includes(value);
-
-const sanitizeBuild = (value: unknown): PlacedPart[] => {
-  if (!Array.isArray(value)) return [];
-  const parts: PlacedPart[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") continue;
-    const raw = entry as Record<string, unknown>;
-    if (!isPartKind(raw.kind)) continue;
-    const col = Number(raw.col);
-    const row = Number(raw.row);
-    if (!Number.isInteger(col) || !Number.isInteger(row)) continue;
-    if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) continue;
-    const part: PlacedPart = { kind: raw.kind, col, row };
-    const rot = Number(raw.rot ?? 0);
-    if (Number.isInteger(rot)) part.rot = ((rot % 4) + 4) % 4;
-    const group = normalizeGroup(raw.group);
-    if (group !== undefined) part.group = group;
-    if (raw.kind === "rope") {
-      const linkCol = Number(raw.linkCol);
-      const linkRow = Number(raw.linkRow);
-      if (!Number.isInteger(linkCol) || !Number.isInteger(linkRow)) continue;
-      part.linkCol = ((linkCol % GRID_COLS) + GRID_COLS) % GRID_COLS;
-      part.linkRow = ((linkRow % GRID_ROWS) + GRID_ROWS) % GRID_ROWS;
-    }
-    parts.push(part);
-  }
-  return parts;
-};
-
-const loadBuilds = (): Map<string, PlacedPart[]> => {
-  const map = new Map<string, PlacedPart[]>();
-  try {
-    const raw = localStorage.getItem(STORAGE_BUILDS);
-    if (!raw) return map;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return map;
-    for (const entry of LEVELS) {
-      const saved = (parsed as Record<string, unknown>)[entry.id];
-      if (saved !== undefined) map.set(entry.id, sanitizeBuild(saved));
-    }
-  } catch {
-    return new Map();
-  }
-  return map;
-};
-
-const persistBuilds = () => {
-  try {
-    localStorage.setItem(STORAGE_BUILDS, JSON.stringify(Object.fromEntries(builds)));
-  } catch {
-    // storage can be unavailable in private modes; the build still lives for this session
-  }
-};
-
-const loadPrograms = (): Map<string, ProgramStep[]> => {
-  const map = new Map<string, ProgramStep[]>();
-  try {
-    const raw = localStorage.getItem(STORAGE_PROGRAMS);
-    if (!raw) return map;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return map;
-    for (const entry of LEVELS) {
-      const saved = (parsed as Record<string, unknown>)[entry.id];
-      if (saved === undefined) continue;
-      map.set(entry.id, Array.isArray(saved) && saved.length === 0 ? [] : normalizeProgram(saved));
-    }
-  } catch {
-    return new Map();
-  }
-  return map;
-};
-
-const persistPrograms = () => {
-  try {
-    localStorage.setItem(STORAGE_PROGRAMS, JSON.stringify(Object.fromEntries(programs)));
-  } catch {
-    // storage can be unavailable in private modes; the program still lives for this session
-  }
-};
-
-let progress = loadProgress();
+const progress = loadProgress();
 let soundEnabled = loadSound();
 const audio = new GameAudio(soundEnabled);
 
@@ -294,6 +176,8 @@ let levelIndex = 0;
 let level: Level = LEVELS[0];
 let terrain = new Terrain(level.terrain);
 let parts: PlacedPart[] = [];
+let buildPower = analyzeBuild(parts);
+let editHistory = new DesignHistory();
 const builds = loadBuilds();
 const programs = loadPrograms();
 const programFor = (entry: Level): ProgramStep[] =>
@@ -302,8 +186,10 @@ let program: ProgramStep[] = programFor(LEVELS[0]);
 let selected: PartKind | null = null;
 let activeCategory: PartCategory = "structure";
 let placementRot = 0;
-let hover: { col: number; row: number } | null = null;
-let ropeAnchor: { col: number; row: number } | null = null;
+let hover: Cell | null = null;
+let draggingPart: PartKind | null = null;
+let mountHints: Cell[] = [];
+let ropeAnchor: Cell | null = null;
 let groupPaint: number | null = null;
 let vehicle: Vehicle | null = null;
 let run: RunState | null = null;
@@ -325,153 +211,6 @@ const remaining = (kind: PartKind) => {
   return Math.max(0, (level.inventory[kind] ?? 0) - used);
 };
 
-const cellKey = (col: number, row: number) => `${col},${row}`;
-
-const structureAt = (cell: { col: number; row: number }) =>
-  parts.find(
-    (part) => isStructureKind(part.kind) && part.col === cell.col && part.row === cell.row,
-  );
-
-const engineAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => isEngineKind(part.kind) && part.col === cell.col && part.row === cell.row);
-
-const topAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => isTopMountedKind(part.kind) && part.col === cell.col && part.row === cell.row);
-
-const wheelAt = (cell: { col: number; row: number }) =>
-  parts.find((part) => isWheelKind(part.kind) && part.col === cell.col && part.row === cell.row);
-
-const rocketAt = (cell: { col: number; row: number }) =>
-  parts.find(
-    (part) => isEdgeMountedKind(part.kind) && part.col === cell.col && part.row === cell.row,
-  );
-
-const edgeGearAt = (cell: { col: number; row: number }) =>
-  parts.find(
-    (part) =>
-      (part.kind === "tnt" || part.kind === "spring" || part.kind === "detacher") &&
-      part.col === cell.col &&
-      part.row === cell.row,
-  );
-
-const ropeAt = (cell: { col: number; row: number }) =>
-  parts.find(
-    (part) =>
-      part.kind === "rope" &&
-      ((part.col === cell.col && part.row === cell.row) ||
-        (part.linkCol === cell.col && part.linkRow === cell.row)),
-  );
-
-const adjacentStructure = (cell: { col: number; row: number }, structures = new Set(
-  parts.filter((part) => isStructureKind(part.kind)).map((part) => cellKey(part.col, part.row)),
-)) =>
-  [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) =>
-    structures.has(cellKey(cell.col + dx, cell.row + dy)),
-  );
-
-const normalizeBuild = (input: PlacedPart[]): PlacedPart[] => {
-  const structures: PlacedPart[] = [];
-  const structureCells = new Set<string>();
-  const wheels: PlacedPart[] = [];
-  const wheelCells = new Set<string>();
-  const engines: PlacedPart[] = [];
-  const engineCells = new Set<string>();
-  const top: PlacedPart[] = [];
-  const rockets: PlacedPart[] = [];
-  const ropes: PlacedPart[] = [];
-  const occupied = new Set<string>();
-
-  for (const part of input) {
-    if (isStructureKind(part.kind)) {
-      const key = cellKey(part.col, part.row);
-      if (structureCells.has(key)) continue;
-      structureCells.add(key);
-      structures.push({ ...part, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
-    } else if (isWheelKind(part.kind)) {
-      const key = cellKey(part.col, part.row);
-      if (wheelCells.has(key)) continue;
-      wheelCells.add(key);
-      wheels.push({ ...part, rot: 0 });
-    } else if (isEngineKind(part.kind)) {
-      engines.push({ ...part });
-    } else if (isTopMountedKind(part.kind)) {
-      top.push({ ...part });
-    } else if (part.kind === "rope") {
-      if (part.linkCol !== undefined && part.linkRow !== undefined) ropes.push({ ...part });
-    } else {
-      rockets.push({ ...part });
-    }
-  }
-
-  const result: PlacedPart[] = [...structures];
-
-  for (const engine of engines) {
-    let col = engine.col;
-    let row = engine.row;
-    if (!structureCells.has(cellKey(col, row))) {
-      if (structureCells.has(cellKey(col, row + 1))) row += 1;
-      else continue;
-    }
-    const key = cellKey(col, row);
-    if (engineCells.has(key)) continue;
-    engineCells.add(key);
-    result.push({ ...engine, col, row, rot: ((engine.rot ?? 0) % 4 + 4) % 4 });
-  }
-
-  for (const part of top) {
-    let col = part.col;
-    let row = part.row;
-    if (!structureCells.has(cellKey(col, row + 1))) {
-      if (structureCells.has(cellKey(col, row))) {
-        const above = cellKey(col, row - 1);
-        if (structureCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
-        row -= 1;
-      } else {
-        continue;
-      }
-    }
-    const key = cellKey(col, row);
-    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
-    occupied.add(key);
-    result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
-  }
-
-  for (const part of rockets) {
-    let col = part.col;
-    let row = part.row;
-    if (structureCells.has(cellKey(col, row))) {
-      const above = cellKey(col, row - 1);
-      if (structureCells.has(above) || occupied.has(above) || engineCells.has(above)) continue;
-      row -= 1;
-    }
-    const key = cellKey(col, row);
-    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
-    if (!adjacentStructure({ col, row }, structureCells)) continue;
-    occupied.add(key);
-    result.push({ ...part, col, row, rot: ((part.rot ?? 0) % 4 + 4) % 4 });
-  }
-
-  for (const wheel of wheels) {
-    const key = cellKey(wheel.col, wheel.row);
-    if (structureCells.has(key) || occupied.has(key) || engineCells.has(key)) continue;
-    if (!adjacentStructure(wheel, structureCells)) continue;
-    occupied.add(key);
-    result.push(wheel);
-  }
-
-  const mounted = result.filter((part) => part.kind === "rope" || mountIssue(result, part) === null);
-  const occupiedCells = new Set(mounted.map((part) => cellKey(part.col, part.row)));
-  for (const rope of ropes) {
-    const start = cellKey(rope.col, rope.row);
-    const end = cellKey(rope.linkCol!, rope.linkRow!);
-    if (start === end) continue;
-    if (!occupiedCells.has(start) || !occupiedCells.has(end)) continue;
-    mounted.push(rope);
-  }
-
-  return mounted;
-};
-
 const partsInCategory = (category: PartCategory) =>
   AVAILABLE_PARTS(level).filter((kind) => PART_CATEGORY[kind] === category);
 
@@ -484,25 +223,6 @@ const firstAvailableInCategory = (category: PartCategory) =>
 const ensureCategory = () => {
   const categories = categoriesForLevel();
   if (!categories.includes(activeCategory)) activeCategory = categories[0] ?? "structure";
-};
-
-const isUnlocked = (index: number) => isLevelUnlocked(index, progress);
-
-const currentLevel = (): number => {
-  for (let index = 0; index < LEVELS.length; index++) {
-    if (isUnlocked(index) && !Object.prototype.hasOwnProperty.call(progress, LEVELS[index].id)) {
-      return index;
-    }
-  }
-  return -1;
-};
-
-const saveProgress = () => {
-  try {
-    localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress));
-  } catch {
-    // storage can be unavailable in private modes; the game still runs for this session
-  }
 };
 
 const announce = (message: string) => {
@@ -520,9 +240,6 @@ const toast = (message: string) => {
     toastEl.classList.remove("is-visible");
   }, 3600);
 };
-
-const starSvg = (filled: boolean) =>
-  `<svg class="star ${filled ? "is-filled" : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5l2.95 5.98 6.6.96-4.78 4.66 1.13 6.58L12 17.57l-5.9 3.11 1.13-6.58L2.45 9.44l6.6-.96z" fill="currentColor"/></svg>`;
 
 const formatTime = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds));
@@ -581,30 +298,7 @@ const goalSummary = () => {
   return lines.join(" · ");
 };
 
-let buildGoalParts: PlacedPart[] | null = null;
-let buildGoalResult: boolean[] = [];
-const buildGoalResults = (): boolean[] => {
-  if (buildGoalParts !== parts) {
-    const power = analyzeBuild(parts);
-    buildGoalResult = level.goals.map((goal) => {
-      if (goal.kind === "mass") return power.mass <= (goal.value ?? 0);
-      if (goal.kind === "parts") return parts.length <= (goal.value ?? 0);
-      return false;
-    });
-    buildGoalParts = parts;
-  }
-  return buildGoalResult;
-};
-
-const goalsMet = (win: boolean): boolean[] => {
-  const build = buildGoalResults();
-  return level.goals.map((goal, index) => {
-    if (goal.kind === "finish") return win;
-    if (goal.kind === "crates") return run?.stars.every((star) => star.collected) ?? false;
-    if (goal.kind === "time") return win && (run?.time ?? Infinity) <= (goal.value ?? 0);
-    return build[index];
-  });
-};
+const goalsMet = (won: boolean) => evaluateGoals(level, run, won, buildPower.mass, parts.length);
 
 const renderGoalStars = (met: boolean[], label: string) => {
   const key = `${met.map((value) => (value ? "1" : "0")).join("")}|${label}`;
@@ -614,69 +308,8 @@ const renderGoalStars = (met: boolean[], label: string) => {
   hudStars.setAttribute("aria-label", label);
 };
 
-const renderLevelDeck = () => {
-  const active = currentLevel();
-  const allComplete = LEVELS.every((entry) => Object.prototype.hasOwnProperty.call(progress, entry.id));
-  const totalMax = LEVELS.length * 3;
-  const totalGot = LEVELS.reduce((sum, entry) => sum + (progress[entry.id] ?? 0), 0);
-  const deckNote = document.getElementById("deckNote");
-  if (deckNote) {
-    deckNote.textContent = allComplete
-      ? t("menu.deckNoteComplete")
-      : `${t("menu.deckNote")} · ${t("menu.campaignStars", { got: totalGot, max: totalMax })}`;
-  }
-  levelDeck.innerHTML = CHAPTERS.map((chapter, chapterIndex) => {
-    const entries = CHAPTER_LEVELS(chapter.id);
-    const zoneGot = entries.reduce((sum, { level: entry }) => sum + (progress[entry.id] ?? 0), 0);
-    const cards = entries
-      .map(({ level: entry, index }) => {
-        const unlocked = isUnlocked(index);
-        const completed = Object.prototype.hasOwnProperty.call(progress, entry.id);
-        const stars = progress[entry.id] ?? 0;
-        const isCurrent = index === active;
-        const name = t(entry.nameKey);
-        const blurb = t(entry.blurbKey);
-        const action = !unlocked
-          ? t("level.actionLocked")
-          : completed
-            ? t("level.actionDone")
-            : isCurrent
-              ? t("level.actionCurrent")
-              : t("level.actionOpen");
-        const status = unlocked
-          ? t("level.bestStatus", { stars, action })
-          : t("level.lockedStatus");
-        const cardClass = `level-card${isCurrent ? " is-current" : ""}`;
-        return `<button class="${cardClass}" type="button" data-level="${index}" ${unlocked ? "" : "disabled"} aria-label="${t("level.cardAria", { n: index + 1, name, blurb, status })}">
-          <span class="level-num">${String(index + 1).padStart(2, "0")}</span>
-          <span class="level-main">
-            <span class="level-top">
-              <span class="level-name">${name}</span>
-              <span class="level-tags">
-                <span class="level-focus">${t(FOCUS_KEYS[entry.focus])}</span>
-                <span class="level-go">${action}</span>
-              </span>
-            </span>
-            <span class="level-desc">${blurb}</span>
-            <span class="star-row" aria-hidden="true">${[0, 1, 2].map((star) => starSvg(star < stars)).join("")}</span>
-          </span>
-        </button>`;
-      })
-      .join("");
-    return `<section class="zone-block zone-${chapter.id}" aria-label="${t("chapter.aria", { name: t(chapter.nameKey), blurb: t(chapter.blurbKey) })}">
-      <div class="zone-head">
-        <div class="zone-copy">
-          <span class="zone-index">${t("chapter.index", { n: chapterIndex + 1 })}</span>
-          <h3 class="zone-name">${t(chapter.nameKey)}</h3>
-          <p class="zone-blurb">${t(chapter.blurbKey)}</p>
-          <span class="zone-badge">${t(chapter.badgeKey)}</span>
-        </div>
-        <span class="zone-stars">${t("chapter.stars", { got: zoneGot, max: entries.length * 3 })}</span>
-      </div>
-      <div class="zone-track">${cards}</div>
-    </section>`;
-  }).join("");
-};
+let chapterIndex = currentChapter(progress);
+const renderLevelDeck = () => renderChapter(levelDeck, chapterIndex, progress);
 
 const runGoalLine = (): string => {
   if (!run) return level.goals.map(goalLabel).join(" · ");
@@ -709,6 +342,8 @@ const updateHudBase = () => {
   const best = progress[level.id] ?? 0;
   hudTimer.hidden = mode !== "run";
   if (mode === "run" && run) {
+    hudTimer.textContent = formatTime(run.time);
+    hudTimer.setAttribute("aria-label", t("hud.timeAria", { time: hudTimer.textContent }));
     hudGoal.textContent = runGoalLine();
     hudGoal.title = level.goals.map(goalLabel).join(" · ");
     renderGoalStars(goalsMet(run.status === "won"), goalAria());
@@ -793,6 +428,7 @@ const toggleComponent = (index: number) => {
 };
 
 const syncRunControls = () => {
+  pauseBtn.disabled = run?.status !== "running";
   const activeRockets = vehicle?.rockets.filter((rocket) => rocket.active).length ?? 0;
   const active = run?.status === "running";
   rocketBtn.hidden = activeRockets === 0;
@@ -832,13 +468,13 @@ const syncRunControls = () => {
 const updateRotateButton = () => {
   const label = ROT_LABELS[placementRot] ?? "0°";
   rotateLabel.textContent = label;
-  rotateBtn.disabled = !selected;
+  rotateBtn.disabled = !selected || !canRotate(selected);
   if (!selected) {
     rotateBtn.setAttribute("aria-label", t("rotate.pick"));
     rotateBtn.title = t("rotate.pickShort");
     return;
   }
-  if (isWheelKind(selected) || selected === "balloon") {
+  if (!canRotate(selected)) {
     rotateBtn.setAttribute("aria-label", t("part.noDirection", { name: partName(selected) }));
     rotateBtn.title = t("part.noDirection", { name: partName(selected) });
     return;
@@ -849,6 +485,7 @@ const updateRotateButton = () => {
 
 const renderPartTabs = () => {
   const categories = categoriesForLevel();
+  partTabs.hidden = categories.length < 2;
   partTabs.innerHTML = categories
     .map((category) => {
       const count = partsInCategory(category).reduce((sum, kind) => sum + remaining(kind), 0);
@@ -916,42 +553,15 @@ const renderCoach = () => {
   coachList.innerHTML = level.tutorial.map((key) => `<li>${t(key)}</li>`).join("");
 };
 
-const programActionLabel = (step: ProgramStep): string =>
-  t(`program.${step.action}` as StringKey);
-
-const programStepLabel = (step: ProgramStep): string => {
-  if (step.action === "stage" || step.action === "detonate") {
-    return `${programActionLabel(step)} ${step.target ? t("program.group", { value: step.target }) : ""}`.trim();
-  }
-  const seconds = t("program.seconds", { value: step.duration.toFixed(1) });
-  return `${programActionLabel(step)} ${seconds}`;
-};
-
 const saveProgram = () => {
-  programs.set(level.id, program.map((step) => ({ ...step })));
-  persistPrograms();
-};
-
-const renderProgram = () => {
-  programSummary.textContent = `${program.length}`;
-  programSteps.innerHTML = program
-    .map(
-      (step, index) => `<div class="program-step">
-        <button class="program-action" type="button" data-step-action="${index}" aria-label="${t("program.stepAria", {
-          n: index + 1,
-          action: programStepLabel(step),
-          seconds: step.duration.toFixed(1),
-        })}">${programStepLabel(step)}</button>
-        <button class="program-nudge" type="button" data-step-minus="${index}" aria-label="−0.1 s">−</button>
-        <button class="program-nudge" type="button" data-step-plus="${index}" aria-label="+0.1 s">+</button>
-        ${step.action === "stage" || step.action === "detonate" ? `<button class="program-nudge" type="button" data-step-target="${index}" aria-label="${t("group.title")}">G${step.target ?? 1}</button>` : ""}
-        <button class="program-nudge" type="button" data-step-remove="${index}" aria-label="Remove">×</button>
-      </div>`,
-    )
-    .join("");
+  if (JSON.stringify(program) === JSON.stringify(level.program ?? [])) programs.delete(level.id);
+  else programs.set(level.id, program.map(step => ({ ...step })));
+  persistPrograms(programs);
 };
 
 const renderGroups = () => {
+  groupsBtn.textContent = t("build.groups") + (groupPaint ? " " + groupPaint : "");
+  groupsBtn.classList.toggle("active", groupPaint !== null);
   const counts = groupCounts(parts);
   buildGroups.innerHTML = Array.from({ length: 6 }, (_, index) => {
     const group = index + 1;
@@ -959,7 +569,8 @@ const renderGroups = () => {
       <span class="group-dot" style="background: hsl(${groupHue(group)} 62% 46%)" aria-hidden="true"></span>${group}
     </button>`;
   }).join("");
-  const runCounts = vehicle ? groupCounts(vehicle.parts) : [0, 0, 0, 0, 0, 0];
+  const runCounts = vehicle ? groupCounts(vehicle.parts) : [];
+  runGroups.hidden = !runCounts.some(Boolean);
   runGroups.innerHTML = Array.from({ length: 6 }, (_, index) => {
     const group = index + 1;
     const on = vehicle
@@ -981,22 +592,17 @@ const activateGroup = (group: number) => {
   }
 };
 
-const setProgramStep = (index: number, next: ProgramStep) => {
-  if (!program[index]) return;
-  program[index] = next;
-  saveProgram();
-  renderProgram();
-};
-
 const setGroupPaint = (group: number) => {
   groupPaint = groupPaint === group ? null : group;
+  ropeAnchor = null;
+  updateBuildTip();
   renderGroups();
   announce(t("group.painted", { n: group, count: groupCounts(parts)[group - 1] }));
   audio.click();
 };
 
 const renderStats = () => {
-  const power = analyzeBuild(parts);
+  const power = buildPower;
   const sourceName =
     power.sourceKind === "pig"
       ? t("stat.pig")
@@ -1029,6 +635,10 @@ const renderStats = () => {
   buildStats.setAttribute("aria-label", t("stat.aria", { accel: power.acceleration.toFixed(1) }));
 };
 
+const syncInventoryScroll = () => {
+  inventory.classList.toggle("fits", inventory.scrollWidth <= inventory.clientWidth + 1);
+};
+
 const renderInventory = () => {
   ensureCategory();
   const kinds = partsInCategory(activeCategory);
@@ -1045,16 +655,32 @@ const renderInventory = () => {
       </button>`;
     })
     .join("");
+  undoBtn.disabled = !editHistory.canUndo;
+  redoBtn.disabled = !editHistory.canRedo;
   clearBtn.disabled = parts.length === 0;
   renderPartTabs();
   updateRotateButton();
   renderPartInfo();
   renderStats();
   renderGroups();
-  renderProgram();
+  renderProgram(program);
+  syncInventoryScroll();
 };
 
+const buildTools = (drop: PartKind | null = draggingPart): BuildTools => drop ? {
+  selected: drop,
+  placementRot: drop === selected ? placementRot : 0,
+  ropeAnchor: drop === "rope" ? ropeAnchor : null,
+  groupPaint: null,
+  dropping: true,
+} : { selected, placementRot, ropeAnchor, groupPaint };
+
 const updateBuildTip = () => {
+  mountHints = availableMounts(parts, buildTools());
+  if (groupPaint !== null) {
+    buildTip.textContent = t("group.assignHint");
+    return;
+  }
   if (!selected) {
     buildTip.textContent = parts.length ? t("build.tipTakeBack") : t("build.tipPick");
     return;
@@ -1136,6 +762,7 @@ const updateBuildTip = () => {
 };
 
 const setCategory = (category: PartCategory) => {
+  groupPaint = null;
   activeCategory = category;
   selected = firstAvailableInCategory(category);
   placementRot = 0;
@@ -1149,6 +776,11 @@ const setCategory = (category: PartCategory) => {
 
 const syncModeDom = () => {
   menuScreen.hidden = mode !== "menu";
+  helpBtn.hidden = mode !== "menu";
+  pauseBtn.hidden = mode !== "run";
+  setExpanded(groupsBtn, buildGroups, false);
+  setExpanded(cameraBtn, cameraControls, false);
+  toastEl.classList.remove("is-visible");
   hud.hidden = mode === "menu";
   buildDock.hidden = mode !== "build";
   programPanel.hidden = mode !== "build";
@@ -1158,6 +790,10 @@ const syncModeDom = () => {
   canvas.classList.toggle("is-placing", mode === "build");
   canvas.tabIndex = mode === "menu" ? -1 : 0;
   if (mode === "build") {
+    ensureCategory();
+    if (!selected || remaining(selected) === 0 || PART_CATEGORY[selected] !== activeCategory) {
+      selected = firstAvailableInCategory(activeCategory);
+    }
     renderInventory();
     updateBuildTip();
     renderCoach();
@@ -1168,6 +804,7 @@ const syncModeDom = () => {
 };
 
 const measureInsets = () => {
+  if (mode === "build") syncInventoryScroll();
   const topHeight = topbar.getBoundingClientRect().height;
   const dock = mode === "build" ? buildDock : mode === "run" ? runDock : null;
   const rect = dock && !dock.hidden ? dock.getBoundingClientRect() : null;
@@ -1175,7 +812,7 @@ const measureInsets = () => {
   const dockHeight = rect && !beside ? rect.height : 0;
   document.documentElement.style.setProperty("--dock-height", `${Math.round(dockHeight)}px`);
   insets = {
-    top: topHeight + (mode === "menu" ? 0 : 92),
+    top: mode === "menu" ? topHeight : hud.getBoundingClientRect().bottom + 8,
     bottom: rect && !beside ? rect.height + 14 : 0,
     right: rect && beside ? viewport.w - rect.left + 14 : 0,
   };
@@ -1194,10 +831,11 @@ const resize = () => {
 
 const saveBuild = () => {
   builds.set(level.id, parts.map((part) => ({ ...part })));
-  persistBuilds();
+  persistBuilds(builds);
 };
 
 const setMode = (next: Mode) => {
+  cancelInventoryDrag();
   if (mode === "run" && next !== "run") {
     audio.stopEngine();
     buttonDrive = 0;
@@ -1206,14 +844,6 @@ const setMode = (next: Mode) => {
   mode = next;
   document.body.dataset.mode = next;
   syncModeDom();
-  if (next === "build") {
-    ensureCategory();
-    if (!selected || remaining(selected) === 0 || PART_CATEGORY[selected] !== activeCategory) {
-      selected = firstAvailableInCategory(activeCategory);
-    }
-    renderInventory();
-    updateBuildTip();
-  }
 };
 
 const stopRun = () => {
@@ -1228,43 +858,37 @@ const stopRun = () => {
 
 const loadLevel = (index: number) => {
   const nextIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
-  if (!isUnlocked(nextIndex)) return;
-  if (mode === "build" || mode === "run") saveBuild();
+  if (!isLevelUnlocked(nextIndex, progress)) return;
   levelIndex = nextIndex;
   level = LEVELS[nextIndex];
   terrain = new Terrain(level.terrain);
   program = programFor(level);
   groupPaint = null;
   programPanel.open = false;
-  const saved = normalizeBuild(builds.get(level.id) ?? []);
-  const counts = new Map<PartKind, number>();
-  parts = saved.filter((part) => {
-    const used = (counts.get(part.kind) ?? 0) + 1;
-    counts.set(part.kind, used);
-    return used <= (level.inventory[part.kind] ?? 0);
-  });
+  editHistory = new DesignHistory();
+  parts = restoreBuild(level, builds.get(level.id) ?? []);
+  buildPower = analyzeBuild(parts);
   coach.open = false;
   activeCategory = categoriesForLevel()[0] ?? "structure";
   selected = firstAvailableInCategory(activeCategory);
   placementRot = 0;
   ropeAnchor = null;
-  hover = { col: 3, row: 2 };
+  hover = null;
   vehicle = null;
   run = null;
   camera = { x: level.spawnX + 4, y: terrain.height(level.spawnX) + 0.8, zoom: 1, rot: 0 };
   manualCameraUntil = 0;
   if (resultDialog.open) resultDialog.close();
   setMode("build");
-  renderLevelDeck();
   canvas.focus({ preventScroll: true });
   announce(t("level.announce", { n: nextIndex + 1, name: t(level.nameKey), hint: t(level.hintKey) }));
 };
 
 const backToMenu = () => {
-  if (mode === "build" || mode === "run") saveBuild();
   stopRun();
   if (resultDialog.open) resultDialog.close();
   setMode("menu");
+  chapterIndex = currentChapter(progress);
   renderLevelDeck();
   window.requestAnimationFrame(() => {
     const target =
@@ -1283,63 +907,14 @@ const backToWorkshop = () => {
   announce(t("level.backWorkshop"));
 };
 
-const validateBuild = (): boolean => {
-  const structures = parts.filter((part) => isStructureKind(part.kind));
-  if (parts.length === 0) {
-    toast(t("toast.empty"));
-    return false;
-  }
-  if (!structures.length) {
-    toast(t("toast.noFrame"));
-    return false;
-  }
-  const structural = parts.filter(
-    (part) => !isWheelKind(part.kind) && part.kind !== "balloon" && part.kind !== "rope",
-  );
-  if (!isConnected(structural)) {
-    toast(t("toast.framesConnected"));
-    return false;
-  }
-  for (const part of parts) {
-    const issue = mountIssue(parts, part);
-    if (issue) {
-      toast(t(issue, { name: partName(part.kind) }));
-      return false;
-    }
-  }
-  for (const rope of parts.filter((part) => part.kind === "rope")) {
-    if (rope.linkCol === undefined || rope.linkRow === undefined) continue;
-    const span = Math.abs(rope.col - rope.linkCol) + Math.abs(rope.row - rope.linkRow);
-    if (span > 4) {
-      toast(t("toast.ropeTooLong"));
-      return false;
-    }
-  }
-  const hasThruster = parts.some(
-    (part) => isThrusterKind(part.kind) || isPropulsorKind(part.kind),
-  );
-  const driveWheels = parts.filter(
-    (part) => isWheelKind(part.kind) && wheelDriveRatio(part.kind) > 0,
-  ).length;
-  if (!hasThruster && driveWheels === 0) {
-    toast(t("toast.immobile"));
-    return false;
-  }
-  return true;
-};
-
-const makeStars = (): WorldStar[] =>
-  level.stars.map((spec) => ({
-    x: spec.x,
-    y: spec.y ?? terrain.height(spec.x) + (spec.h ?? 1.4),
-    collected: false,
-  }));
-
 const launch = () => {
-  if (!validateBuild()) return;
+  const failure = launchIssue(parts);
+  if (failure) {
+    toast(t(failure.issue, { name: failure.kind ? partName(failure.kind) : "" }));
+    return;
+  }
   programPanel.open = false;
   setPartsPanel(false);
-  saveBuild();
   buttonDrive = 0;
   keyDrive = 0;
   updateDriveVisual();
@@ -1350,21 +925,15 @@ const launch = () => {
     program,
   });
   manualCameraUntil = 0;
+  dragging = null;
   run = {
-    time: 0,
-    stars: makeStars(),
+    ...createRun(level, terrain),
     particles: [],
-    rocketLeft: 0,
-    rocketOn: false,
-    rocketUsed: false,
     status: "running",
     loseReasonKey: null,
     resultShown: false,
     dustCooldown: 0,
     smokeCooldown: 0,
-    hintShown: false,
-    lowSpeedTime: 0,
-    flipTime: 0,
   };
   camera = {
     x: Math.min(level.goalX + 3, level.spawnX + 4),
@@ -1375,6 +944,7 @@ const launch = () => {
   lastStarKey = "";
   toastEl.classList.remove("is-visible");
   setMode("run");
+  camera.x = followX(vehicle, framing().lookAhead);
   updateDriveVisual();
   audio.launch();
   audio.startEngine();
@@ -1397,11 +967,7 @@ const updateDriveVisual = () => {
 };
 
 const fireRocket = () => {
-  const rockets = vehicle?.rockets.filter((rocket) => rocket.active).length ?? 0;
-  if (!run || !vehicle || run.status !== "running" || run.rocketUsed || rockets === 0) return;
-  run.rocketUsed = true;
-  run.rocketLeft = 1.35;
-  run.rocketOn = true;
+  if (!run || !vehicle || run.status !== "running" || !igniteRocket(run, vehicle)) return;
   syncRunControls();
   audio.rocket();
   announce(t("toast.rocketLit"));
@@ -1510,18 +1076,32 @@ const updateParticles = (dt: number) => {
   }
 };
 
+const framing = () => runFraming(viewport.w, viewport.h, insets.top, insets.bottom);
+
+function followX(cart: Vehicle, lead: number) {
+  let left = cart.x;
+  let right = cart.x;
+  for (const part of cart.parts) {
+    if (!part.attached || part.destroyed) continue;
+    const position = (part.body ?? part.wheelBody)?.getPosition();
+    if (!position) continue;
+    left = Math.min(left, position.x);
+    right = Math.max(right, position.x);
+  }
+  return (left + right) / 2 + lead;
+}
+
 const updateCamera = (dt: number) => {
   if (!vehicle) return;
   if (clock < manualCameraUntil) return;
-  const targetX = Math.max(
-    level.spawnX + 3,
-    Math.min(level.goalX + 3, vehicle.x + Math.max(-1.5, Math.min(3.2, vehicle.vx * 0.4))),
-  );
+  const lead = framing().lookAhead / Math.max(1, camera.zoom);
+  const offset = Math.max(-lead, Math.min(lead, lead * 0.55 + vehicle.vx * 0.4));
+  const targetX = followX(vehicle, offset);
   const highestBalloon = vehicle.balloons.reduce((top, part) => {
     const position = part.active ? part.balloonBody?.getPosition() : undefined;
     return position ? Math.max(top, position.y) : top;
   }, vehicle.y);
-  const targetY = Math.max(terrain.height(vehicle.x) + 0.35, highestBalloon - 3);
+  const targetY = Math.max(terrain.height(vehicle.x) + 0.35, highestBalloon - 1.7);
   const ease = reducedMotion ? 1 : Math.min(1, dt * 4);
   camera.x += (targetX - camera.x) * ease;
   camera.y += (targetY - camera.y) * Math.min(1, dt * 3);
@@ -1622,11 +1202,10 @@ const finishRun = (win: boolean) => {
   if (win) {
     audio.win();
     const got = goalsMet(true).filter(Boolean).length;
-    if (!Object.prototype.hasOwnProperty.call(progress, level.id) || got > progress[level.id]) {
+    if (!Object.hasOwn(progress, level.id) || got > progress[level.id]) {
       progress[level.id] = got;
-      saveProgress();
+      saveProgress(progress);
     }
-    renderLevelDeck();
     for (let index = 0; index < (reducedMotion ? 0 : 46); index++) {
       addParticle({
         x: level.goalX + (Math.random() - 0.5) * 2,
@@ -1656,26 +1235,10 @@ const finishRun = (win: boolean) => {
   }, delay);
 };
 
-const collectStars = () => {
-  if (!run || !vehicle) return;
-  const pig = seatWorld(vehicle);
-  let changed = false;
-  for (const star of run.stars) {
-    if (star.collected) continue;
-    const fromBody = Math.hypot(vehicle.x - star.x, vehicle.y - star.y);
-    const fromPig = Math.hypot(pig.x - star.x, pig.y - star.y);
-    if (fromBody < 1.2 || fromPig < 1.15) {
-      star.collected = true;
-      changed = true;
-      sparkleAt(star.x, star.y);
-      audio.star();
-      announce(t("toast.star"));
-    }
-  }
-  if (changed) {
-    hudGoal.textContent = runGoalLine();
-    renderGoalStars(goalsMet(run.status === "won"), goalAria());
-  }
+const onPickup = (star: WorldStar) => {
+  sparkleAt(star.x, star.y);
+  audio.star();
+  announce(t("toast.star"));
 };
 
 const emitRunParticles = (dt: number) => {
@@ -1729,16 +1292,7 @@ const emitRunParticles = (dt: number) => {
 const updateRun = (dt: number) => {
   if (!run || !vehicle) return;
   if (run.status === "running") {
-    run.time += dt;
-    const drive = buttonDrive || keyDrive;
-    const throttle = drive > 0 ? 1 : drive < 0 ? -0.58 : 0.62;
-    if (run.rocketLeft > 0) {
-      run.rocketLeft -= dt;
-      run.rocketOn = run.rocketLeft > 0;
-    } else {
-      run.rocketOn = false;
-    }
-    stepVehicle(vehicle, terrain, throttle, run.rocketOn, dt);
+    const outcome = advanceRun(run, level, terrain, vehicle, buttonDrive || keyDrive, dt, onPickup);
     for (const sceneEvent of vehicleSceneEvents(vehicle)) {
       if (sceneEvent.type === "volcano") {
         toast(t("toast.volcano"));
@@ -1766,7 +1320,6 @@ const updateRun = (dt: number) => {
         sparkleAt(sceneEvent.x, sceneEvent.y);
       }
     }
-    collectStars();
     emitRunParticles(dt);
     if (vehicle.engines.some((engine) => engine.active)) {
       audio.startEngine();
@@ -1775,11 +1328,6 @@ const updateRun = (dt: number) => {
       audio.stopEngine();
     }
 
-    const speed = Math.hypot(vehicle.vx, vehicle.vy);
-    if (speed < 0.35) run.lowSpeedTime += dt;
-    else run.lowSpeedTime = 0;
-    if (Math.cos(vehicle.angle) < -0.25 && vehicle.grounded) run.flipTime += dt;
-    else run.flipTime = 0;
     if (!run.hintShown && run.time > 5) {
       if (run.flipTime > 2.2) {
         run.hintShown = true;
@@ -1790,40 +1338,43 @@ const updateRun = (dt: number) => {
       }
     }
 
-    if (vehicle.x > level.goalX - 0.7) {
-      finishRun(true);
-    } else if (vehicle.y < terrain.minElevation - 12) {
-      run.loseReasonKey = "result.loseFall";
-      finishRun(false);
+    if (outcome !== "running") {
+      if (outcome === "lost") run.loseReasonKey = "result.loseFall";
+      finishRun(outcome === "won");
     }
   }
   updateParticles(dt);
   updateCamera(dt);
 
-  hudTimer.textContent = formatTime(run.time);
-  hudTimer.setAttribute("aria-label", t("hud.timeAria", { time: formatTime(run.time) }));
-  const ratio = Math.max(0, Math.min(1, (vehicle.x - level.spawnX) / (level.goalX - level.spawnX)));
+  const time = formatTime(run.time);
+  if (time !== hudTimer.textContent) {
+    hudTimer.textContent = time;
+    hudTimer.setAttribute("aria-label", t("hud.timeAria", { time }));
+  }
+  const ratio = run.status === "won" ? 1 : Math.max(0, Math.min(1, (vehicle.x - level.spawnX) / (level.goalX - level.spawnX)));
   progressFill.style.width = `${ratio * 100}%`;
   progressPig.style.left = `${Math.min(98.5, Math.max(1.5, ratio * 100))}%`;
-  hudGoal.textContent = runGoalLine();
+  const goal = runGoalLine();
+  if (goal !== hudGoal.textContent) hudGoal.textContent = goal;
   renderGoalStars(goalsMet(run.status === "won"), goalAria());
 };
 
 const frame = (now: number) => {
   const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
-  clock += dt;
-
-  if (mode === "run") updateRun(dt);
+  if (!pauseDialog.open) {
+    clock += dt;
+    if (mode === "run") updateRun(dt);
+  }
 
   if (mode === "menu") {
-    drawMenuScene(ctx, viewport.w, viewport.h, clock, reducedMotion);
+    drawMenuScene(ctx, viewport.w, viewport.h, clock, reducedMotion, CHAPTERS[chapterIndex].world);
   } else if (mode === "build") {
     drawBuild(
       ctx,
       viewport.w,
       viewport.h,
-      { level, parts, selected, placementRot, hover, time: clock, reduced: reducedMotion },
+      { level, parts, power: buildPower, ...buildTools(), hover, mountHints, time: clock, reduced: reducedMotion },
       insets,
     );
   } else if (mode === "run" && vehicle && run) {
@@ -1850,185 +1401,78 @@ const frame = (now: number) => {
   requestAnimationFrame(frame);
 };
 
-const removePart = (part: PlacedPart) => {
-  parts = parts.filter(
-    (entry) =>
-      entry !== part &&
-      !(
-        entry.kind === "rope" &&
-        ((entry.col === part.col && entry.row === part.row) ||
-          (entry.linkCol === part.col && entry.linkRow === part.row))
-      ),
-  );
+const applyDesign = (next: Design) => {
+  const changedProgram = next.program !== program;
+  const changedParts = next.parts !== parts;
+  parts = next.parts;
+  program = next.program;
+  ropeAnchor = null;
   toastEl.classList.remove("is-visible");
-  audio.remove();
-  announce(t("part.removed", { name: partName(part.kind) }));
+  if (selected && remaining(selected) === 0) {
+    selected = firstAvailableInCategory(activeCategory);
+    placementRot = 0;
+  }
+  if (changedProgram) saveProgram();
+  if (changedParts) {
+    buildPower = analyzeBuild(parts);
+    saveBuild();
+  }
   renderInventory();
   updateBuildTip();
-  saveBuild();
 };
 
-const addPart = (
-  kind: PartKind,
-  cell: { col: number; row: number },
-  link?: { col: number; row: number },
-) => {
-  parts = [
-    ...parts,
-    {
-      kind,
-      col: cell.col,
-      row: cell.row,
-      rot: isWheelKind(kind) || kind === "rope" ? 0 : placementRot,
-      ...(groupPaint !== null ? { group: groupPaint } : {}),
-      ...(link ? { linkCol: link.col, linkRow: link.row } : {}),
-    },
-  ];
-  toastEl.classList.remove("is-visible");
-  audio.place();
-  announce(t("part.placed", { name: partName(kind), count: remaining(kind) }));
-  if (remaining(kind) === 0) selected = firstAvailableInCategory(activeCategory);
-  renderInventory();
-  updateBuildTip();
-  saveBuild();
+const moveHistory = (direction: "undo" | "redo") => {
+  const next = editHistory.move({ parts, program }, direction);
+  if (!next) return;
+  if (!next.parts.length && !selected) {
+    activeCategory = categoriesForLevel()[0] ?? "structure";
+    selected = partsInCategory(activeCategory)[0] ?? null;
+  }
+  groupPaint = null;
+  applyDesign(next);
+  audio.click();
+  announce(t(direction === "undo" ? "build.undo" : "build.redo"));
+  canvas.focus({ preventScroll: true });
 };
 
-const rejectPlacement = (kind: PartKind, cell: { col: number; row: number }): boolean => {
-  const issue = placementIssue(parts, kind, cell.col, cell.row, placementRot);
-  if (!issue) return false;
-  toast(t(issue, { name: partName(kind) }));
-  return true;
-};
-
-const placeAt = (cell: { col: number; row: number }) => {
-  const structure = structureAt(cell);
-  const engine = engineAt(cell);
-  const top = topAt(cell);
-  const wheel = wheelAt(cell);
-  const rocket = rocketAt(cell);
-  const gear = edgeGearAt(cell);
-  const rope = ropeAt(cell);
-
-  if (!selected) {
-    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? structure ?? rope;
-    if (!existing) {
-      toast(t("toast.pickFirst"));
-      return;
-    }
-    removePart(existing);
+const placeAt = (cell: Cell, erase = false, drop: PartKind | null = null) => {
+  const tools = buildTools(drop);
+  if (erase) tools.selected = tools.groupPaint = null;
+  const edit = planEdit(parts, tools, cell);
+  if (edit.type === "reject") {
+    const kind = edit.kind ?? tools.selected;
+    toast(t(edit.issue, { name: kind ? partName(kind) : "" }));
     return;
   }
-
-  if (remaining(selected) <= 0) {
+  if (edit.type === "add" && remaining(edit.part.kind) <= 0) {
     toast(t("toast.usedUp"));
     return;
   }
-
-  const kind = selected;
-  if (kind === "rope") {
-    const anchorPart = structure ?? engine ?? top ?? wheel ?? rocket ?? gear;
-    if (!anchorPart) {
-      toast(t("toast.ropeAnchor"));
-      return;
-    }
-    if (!ropeAnchor) {
-      ropeAnchor = { col: cell.col, row: cell.row };
-      audio.click();
-      renderInventory();
-      updateBuildTip();
-      announce(t("toast.ropeAnchored"));
-      return;
-    }
-    if (ropeAnchor.col === cell.col && ropeAnchor.row === cell.row) {
-      ropeAnchor = null;
-      audio.click();
-      renderInventory();
-      updateBuildTip();
-      announce(t("toast.ropeAnchorCleared"));
-      return;
-    }
-    if (Math.abs(cell.col - ropeAnchor.col) + Math.abs(cell.row - ropeAnchor.row) > 4) {
-      toast(t("toast.ropeTooLong"));
-      return;
-    }
-    const existingRope = parts.find(
-      (entry) =>
-        entry.kind === "rope" &&
-        ((entry.col === ropeAnchor!.col &&
-          entry.row === ropeAnchor!.row &&
-          entry.linkCol === cell.col &&
-          entry.linkRow === cell.row) ||
-          (entry.col === cell.col &&
-            entry.row === cell.row &&
-            entry.linkCol === ropeAnchor!.col &&
-            entry.linkRow === ropeAnchor!.row)),
-    );
-    if (existingRope) {
-      removePart(existingRope);
-      ropeAnchor = null;
-      return;
-    }
-    addPart("rope", ropeAnchor, { col: cell.col, row: cell.row });
-    ropeAnchor = null;
+  if (drop) {
+    selected = drop;
+    placementRot = tools.placementRot;
+    groupPaint = null;
+  }
+  if (edit.type === "anchor") {
+    ropeAnchor = edit.cell;
+    if (drop) renderInventory();
+    audio.click();
+    updateBuildTip();
+    announce(t(ropeAnchor ? "toast.ropeAnchored" : "toast.ropeAnchorCleared"));
     return;
   }
-
-  if (isStructureKind(kind)) {
-    const existing = top ?? engine ?? wheel ?? rocket ?? gear ?? structure;
-    if (existing) {
-      removePart(existing);
-      return;
-    }
-    addPart(kind, cell);
-    return;
-  }
-
-  if (isEngineKind(kind)) {
-    if (engine) {
-      removePart(engine);
-      return;
-    }
-    if (top || wheel || rocket || gear) {
-      toast(t("toast.engineTakeBack"));
-      return;
-    }
-    if (rejectPlacement(kind, cell)) return;
-    addPart(kind, cell);
-    return;
-  }
-
-  if (
-    isWheelKind(kind) ||
-    isEdgeMountedKind(kind) ||
-    kind === "tnt" ||
-    kind === "spring" ||
-    kind === "detacher"
-  ) {
-    if (wheel || rocket || gear || top) {
-      removePart(wheel ?? rocket ?? gear ?? top!);
-      return;
-    }
-    if (structure || engine) {
-      toast(t("toast.notInside", { name: partName(kind) }));
-      return;
-    }
-    if (rejectPlacement(kind, cell)) return;
-    addPart(kind, cell);
-    return;
-  }
-
-  if (isTopMountedKind(kind)) {
-    if (top || wheel || rocket || gear) {
-      removePart(top ?? wheel ?? rocket ?? gear!);
-      return;
-    }
-    if (structure || engine) {
-      toast(t("toast.topNotInside", { name: partName(kind) }));
-      return;
-    }
-    if (rejectPlacement(kind, cell)) return;
-    addPart(kind, cell);
-    return;
+  const { kind } = edit.part;
+  editHistory.record({ parts, program });
+  applyDesign({ parts: applyEdit(parts, edit), program });
+  if (edit.type === "group") {
+    audio.click();
+    announce(t("group.painted", { n: edit.group, count: groupCounts(parts)[edit.group - 1] }));
+  } else if (edit.type === "add") {
+    audio.place();
+    announce(t("part.placed", { name: partName(kind), count: remaining(kind) }));
+  } else {
+    audio.remove();
+    announce(t("part.removed", { name: partName(kind) }));
   }
 };
 
@@ -2037,7 +1481,7 @@ const rotatePlacement = () => {
     toast(t("rotate.invalid"));
     return;
   }
-  if (isWheelKind(selected) || selected === "balloon" || selected === "rope") {
+  if (!canRotate(selected)) {
     toast(t("rotate.wheelsBalloons"));
     return;
   }
@@ -2049,35 +1493,81 @@ const rotatePlacement = () => {
   announce(t("rotate.announce", { name: partName(selected), deg: ROT_LABELS[placementRot] }));
 };
 
-const useBlueprint = () => {
-  const blueprint = normalizeBuild(level.blueprint);
-  const counts = new Map<PartKind, number>();
-  for (const part of blueprint) counts.set(part.kind, (counts.get(part.kind) ?? 0) + 1);
-  for (const [kind, count] of counts) {
-    if ((level.inventory[kind] ?? 0) < count) {
-      toast(t("toast.blueprintShort"));
-      return;
-    }
-  }
-  parts = blueprint;
+const replaceParts = (next: PlacedPart[], nextProgram = program) => {
+  editHistory.record({ parts, program });
+  groupPaint = null;
   activeCategory = categoriesForLevel()[0] ?? "structure";
-  selected = null;
+  selected = next.length ? null : partsInCategory(activeCategory)[0] ?? null;
   placementRot = 0;
-  ropeAnchor = null;
   hover = null;
+  applyDesign({ parts: next, program: nextProgram });
+  canvas.focus({ preventScroll: true });
+};
+
+const useBlueprint = () => {
+  const blueprint = restoreBuild(level, level.blueprint);
+  if (blueprint.length !== level.blueprint.length) {
+    toast(t("toast.blueprintShort"));
+    return;
+  }
+  replaceParts(blueprint, level.program?.map(step => ({ ...step })) ?? []);
   audio.place();
-  renderInventory();
-  updateBuildTip();
-  saveBuild();
-  toast(t("toast.blueprintDone"));
   announce(t("toast.blueprintApplied"));
 };
 
 levelDeck.addEventListener("click", (event) => {
+  const chapter = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-chapter]");
+  if (chapter) {
+    chapterIndex = Number(chapter.dataset.chapter);
+    audio.click();
+    renderLevelDeck();
+    levelDeck.querySelector<HTMLButtonElement>(`[data-chapter="${chapterIndex}"]`)?.focus({ preventScroll: true });
+    announce(t(CHAPTERS[chapterIndex].nameKey));
+    return;
+  }
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-level]");
   if (!button || button.disabled) return;
   audio.click();
   loadLevel(Number(button.dataset.level));
+});
+
+function setExpanded(button: HTMLButtonElement, panel: HTMLElement, open: boolean) {
+  button.setAttribute("aria-expanded", String(open));
+  panel.hidden = !open;
+}
+
+for (const panel of [coach, programPanel]) {
+  panel.addEventListener("toggle", () => {
+    if (!panel.open) return;
+    setExpanded(groupsBtn, buildGroups, false);
+    (panel === coach ? programPanel : coach).open = false;
+  });
+}
+groupsBtn.addEventListener("click", () => {
+  programPanel.open = false;
+  coach.open = false;
+  setExpanded(groupsBtn, buildGroups, buildGroups.hidden);
+});
+cameraBtn.addEventListener("click", () => setExpanded(cameraBtn, cameraControls, cameraControls.hidden));
+helpBtn.addEventListener("click", () => helpDialog.showModal());
+
+function pauseRun() {
+  if (!run || run.status !== "running" || pauseDialog.open) return;
+  audio.stopEngine();
+  buttonDrive = keyDrive = 0;
+  dragging = null;
+  updateDriveVisual();
+  pauseDialog.showModal();
+}
+
+pauseBtn.addEventListener("click", pauseRun);
+byId("resumeBtn").addEventListener("click", () => pauseDialog.close());
+pauseDialog.addEventListener("close", () => {
+  lastFrame = performance.now();
+  canvas.focus({ preventScroll: true });
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pauseRun();
 });
 
 soundBtn.addEventListener("click", () => {
@@ -2087,11 +1577,7 @@ soundBtn.addEventListener("click", () => {
     audio.click();
     if (mode === "run" && run?.status === "running") audio.startEngine();
   }
-  try {
-    localStorage.setItem(STORAGE_SOUND, soundEnabled ? "on" : "off");
-  } catch {
-    // preference is session-only when storage is blocked
-  }
+  saveSound(soundEnabled);
   updateSoundButton();
   announce(t(soundEnabled ? "sound.announceOn" : "sound.announceOff"));
 });
@@ -2101,18 +1587,12 @@ menuBtn.addEventListener("click", () => {
   backToMenu();
 });
 
+undoBtn.addEventListener("click", () => moveHistory("undo"));
+redoBtn.addEventListener("click", () => moveHistory("redo"));
 clearBtn.addEventListener("click", () => {
   if (parts.length === 0) return;
-  parts = [];
-  ensureCategory();
-  selected = firstAvailableInCategory(activeCategory);
-  placementRot = 0;
-  ropeAnchor = null;
-  hover = null;
+  replaceParts([]);
   audio.remove();
-  renderInventory();
-  updateBuildTip();
-  saveBuild();
   announce(t("toast.cleared"));
 });
 
@@ -2163,66 +1643,11 @@ partsList.addEventListener("click", (event) => {
   partsList.querySelector<HTMLButtonElement>(`button[data-part-index="${index}"]`)?.focus({ preventScroll: true });
 });
 
-programSteps.addEventListener("click", (event) => {
-  const target = event.target as HTMLElement;
-  const actionButton = target.closest<HTMLButtonElement>("button[data-step-action]");
-  if (actionButton) {
-    const index = Number(actionButton.dataset.stepAction);
-    const step = program[index];
-    if (step) setProgramStep(index, cycleAction(step));
-    return;
-  }
-  const minus = target.closest<HTMLButtonElement>("button[data-step-minus]");
-  if (minus) {
-    const index = Number(minus.dataset.stepMinus);
-    const step = program[index];
-    if (step) setProgramStep(index, adjustDuration(step, -0.1));
-    return;
-  }
-  const plus = target.closest<HTMLButtonElement>("button[data-step-plus]");
-  if (plus) {
-    const index = Number(plus.dataset.stepPlus);
-    const step = program[index];
-    if (step) setProgramStep(index, adjustDuration(step, 0.1));
-    return;
-  }
-  const targetButton = target.closest<HTMLButtonElement>("button[data-step-target]");
-  if (targetButton) {
-    const index = Number(targetButton.dataset.stepTarget);
-    const step = program[index];
-    if (step) {
-      const targetGroup = ((step.target ?? 0) % 6) + 1;
-      setProgramStep(index, { ...step, target: targetGroup });
-    }
-    return;
-  }
-  const remove = target.closest<HTMLButtonElement>("button[data-step-remove]");
-  if (remove) {
-    const index = Number(remove.dataset.stepRemove);
-    program.splice(index, 1);
-    saveProgram();
-    renderProgram();
-  }
-});
-
-programAdd.addEventListener("click", () => {
-  program.push({ action: "thrust", duration: 1, power: 1 });
-  saveProgram();
-  renderProgram();
-  audio.click();
-});
-
-programClear.addEventListener("click", () => {
-  program = [];
-  saveProgram();
-  renderProgram();
-  audio.click();
-});
-
 buildGroups.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-build-group]");
   if (!button) return;
   setGroupPaint(Number(button.dataset.buildGroup));
+  setExpanded(groupsBtn, buildGroups, false);
   canvas.focus({ preventScroll: true });
 });
 
@@ -2256,12 +1681,40 @@ camReset.addEventListener("click", () => {
   announce(t("camera.reset"));
 });
 
+const benchCell = (event: PointerEvent) => {
+  const rect = canvas.getBoundingClientRect();
+  return cellAt(
+    getBuildLayout(viewport.w, viewport.h, insets),
+    event.clientX - rect.left,
+    event.clientY - rect.top,
+  );
+};
+
+const cancelInventoryDrag = bindInventoryDrag(
+  inventory,
+  benchCell,
+  (kind, cell) => {
+    if (draggingPart !== kind) {
+      draggingPart = kind;
+      mountHints = availableMounts(parts, buildTools());
+    }
+    hover = cell;
+  },
+  (kind, cell) => {
+    if (mode !== "build") return;
+    setExpanded(groupsBtn, buildGroups, false);
+    placeAt(cell, false, kind);
+    canvas.focus({ preventScroll: true });
+  },
+);
+
 inventory.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-kind]");
   if (!button || button.disabled) return;
   const kind = button.dataset.kind as PartKind;
   if (selected !== kind) placementRot = 0;
-  selected = selected === kind ? null : kind;
+  selected = selected === kind && groupPaint === null ? null : kind;
+  groupPaint = null;
   ropeAnchor = null;
   audio.click();
   renderInventory();
@@ -2320,7 +1773,7 @@ resultDialog.addEventListener("click", (event) => {
 
 canvas.addEventListener("pointermove", (event) => {
   if (mode === "run" && dragging) {
-    const pixelsPerMeter = viewport.w < 640 ? 42 : 52;
+    const pixelsPerMeter = framing().scale;
     panCamera(
       camera,
       event.clientX - dragging.x,
@@ -2332,16 +1785,11 @@ canvas.addEventListener("pointermove", (event) => {
     return;
   }
   if (mode !== "build") return;
-  const rect = canvas.getBoundingClientRect();
-  hover = cellAt(
-    getBuildLayout(viewport.w, viewport.h, insets),
-    event.clientX - rect.left,
-    event.clientY - rect.top,
-  );
+  hover = benchCell(event);
 });
 
 canvas.addEventListener("pointerleave", () => {
-  if (mode === "build") hover = null;
+  if (mode === "build" && !draggingPart) hover = null;
 });
 
 canvas.addEventListener("pointerdown", (event) => {
@@ -2352,31 +1800,18 @@ canvas.addEventListener("pointerdown", (event) => {
     canvas.setPointerCapture?.(event.pointerId);
     return;
   }
-  if (mode !== "build") return;
+  if (mode !== "build" || draggingPart || ![0, 2].includes(event.button)) return;
   event.preventDefault();
   canvas.focus({ preventScroll: true });
-  const rect = canvas.getBoundingClientRect();
-  const cell = cellAt(
-    getBuildLayout(viewport.w, viewport.h, insets),
-    event.clientX - rect.left,
-    event.clientY - rect.top,
-  );
+  const cell = benchCell(event);
   if (!cell) return;
-  hover = cell;
-  if (groupPaint !== null) {
-    const target = parts.find((part) => part.col === cell.col && part.row === cell.row);
-    if (!target) {
-      toast(t("group.assignHint"));
-      return;
-    }
-    if (target.group === groupPaint) delete target.group;
-    else target.group = groupPaint;
-    saveBuild();
-    renderInventory();
-    announce(t("group.painted", { n: groupPaint, count: groupCounts(parts)[groupPaint - 1] }));
-    return;
-  }
-  placeAt(cell);
+  setExpanded(groupsBtn, buildGroups, false);
+  hover = event.pointerType === "touch" ? null : cell;
+  placeAt(cell, event.button === 2);
+});
+
+canvas.addEventListener("contextmenu", event => {
+  if (mode === "build") event.preventDefault();
 });
 
 canvas.addEventListener("pointerup", () => {
@@ -2398,12 +1833,32 @@ canvas.addEventListener(
   { passive: false },
 );
 
+const runShortcuts: Record<string, HTMLButtonElement> = {
+  q: camRotL, e: camRotR, "+": camZoomIn, "=": camZoomIn, "-": camZoomOut, "_": camZoomOut,
+  "0": camReset, r: restartBtn, g: aeroBtn, t: tntBtn, c: detacherBtn, f: springBtn, x: ropeBtn,
+};
+
 window.addEventListener("keydown", (event) => {
   if (mode === "menu" || resultDialog.open) return;
+  if (draggingPart) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelInventoryDrag();
+    }
+    return;
+  }
+  if (event.altKey || ((event.ctrlKey || event.metaKey) && mode === "run")) return;
+  if (mode === "run" && event.key.toLowerCase() === "p") {
+    event.preventDefault();
+    if (!event.repeat) pauseDialog.open ? pauseDialog.close() : pauseRun();
+    return;
+  }
+  if (pauseDialog.open) return;
   const target = event.target as HTMLElement | null;
   const inControl = Boolean(target?.closest("button, a, input, select, textarea"));
 
   if (mode === "run") {
+    if (event.repeat && /^[1-9]$/.test(event.key)) return;
     if (/^[1-6]$/.test(event.key) && vehicle) {
       const group = Number(event.key);
       const counts = groupCounts(vehicle.parts);
@@ -2421,33 +1876,9 @@ window.addEventListener("keydown", (event) => {
         return;
       }
     }
-    if (event.key === "q" || event.key === "Q") {
-      rotateCamera(camera, -Math.PI / 12);
-      manualCameraUntil = clock + 5;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "e" || event.key === "E") {
-      rotateCamera(camera, Math.PI / 12);
-      manualCameraUntil = clock + 5;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "+" || event.key === "=") {
-      zoomCamera(camera, 1.15);
-      manualCameraUntil = clock + 5;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "-" || event.key === "_") {
-      zoomCamera(camera, 0.87);
-      manualCameraUntil = clock + 5;
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "0" && vehicle) {
-      resetCamera(camera, vehicle.x, vehicle.y + 0.8);
-      manualCameraUntil = 0;
+    const shortcut = runShortcuts[event.key.toLowerCase()];
+    if (shortcut && !shortcut.hidden) {
+      if (!event.repeat || cameraControls.contains(shortcut)) shortcut.click();
       event.preventDefault();
       return;
     }
@@ -2463,39 +1894,11 @@ window.addEventListener("keydown", (event) => {
       event.preventDefault();
       return;
     }
-    if (event.key === "r" || event.key === "R") {
-      launch();
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "g" || event.key === "G") {
-      setAero(!showAero);
-      announce(t(showAero ? "debug.on" : "debug.off"));
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "t" || event.key === "T") {
-      fireTnt();
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "c" || event.key === "C") {
-      fireDetachers();
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "f" || event.key === "F") {
-      fireSprings();
-      event.preventDefault();
-      return;
-    }
-    if (event.key === "x" || event.key === "X") {
-      cutVehicleRopes();
-      event.preventDefault();
-      return;
-    }
     if (event.key === "Escape") {
-      if (!partsPanel.hidden) {
+      if (!cameraControls.hidden) {
+        setExpanded(cameraBtn, cameraControls, false);
+        canvas.focus({ preventScroll: true });
+      } else if (!partsPanel.hidden) {
         setPartsPanel(false);
         partsBtn.focus({ preventScroll: true });
       } else {
@@ -2511,7 +1914,22 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (mode !== "build" || inControl) return;
+  if (mode !== "build") return;
+  if (event.key === "Escape" && (programPanel.open || coach.open || !buildGroups.hidden)) {
+    programPanel.open = coach.open = false;
+    setExpanded(groupsBtn, buildGroups, false);
+    canvas.focus({ preventScroll: true });
+    return;
+  }
+  if (event.ctrlKey || event.metaKey) {
+    const key = event.key.toLowerCase();
+    if (key === "z" || key === "y") {
+      event.preventDefault();
+      moveHistory(event.shiftKey || key === "y" ? "redo" : "undo");
+    }
+    return;
+  }
+  if (inControl) return;
   const cursor = hover ?? { col: 3, row: 2 };
   const deltas: Record<string, [number, number]> = {
     ArrowLeft: [-1, 0],
@@ -2530,8 +1948,8 @@ window.addEventListener("keydown", (event) => {
   const delta = deltas[event.key];
   if (delta) {
     hover = {
-      col: Math.max(0, Math.min(7, cursor.col + delta[0])),
-      row: Math.max(0, Math.min(5, cursor.row + delta[1])),
+      col: Math.max(0, Math.min(GRID_COLS - 1, cursor.col + delta[0])),
+      row: Math.max(0, Math.min(GRID_ROWS - 1, cursor.row + delta[1])),
     };
     event.preventDefault();
     return;
@@ -2541,13 +1959,21 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     return;
   }
+  if (event.key === "Delete" || event.key === "Backspace") {
+    placeAt(cursor, true);
+    event.preventDefault();
+    return;
+  }
   if (event.key === "Enter" || event.code === "Space") {
+    hover = cursor;
     placeAt(cursor);
     event.preventDefault();
     return;
   }
   if (event.key === "Escape") {
     selected = null;
+    groupPaint = null;
+    ropeAnchor = null;
     renderInventory();
     updateBuildTip();
     announce(t("part.putAway"));
@@ -2582,6 +2008,7 @@ document.addEventListener("click", (event) => {
 window.addEventListener("resize", resize);
 const resizeObserver = new ResizeObserver(() => measureInsets());
 resizeObserver.observe(topbar);
+resizeObserver.observe(hud);
 resizeObserver.observe(buildDock);
 resizeObserver.observe(runDock);
 
@@ -2611,6 +2038,7 @@ window.__piggies = () => ({
   program: program.map((step) => ({ ...step })),
   groups: groupCounts(parts),
   status: run?.status ?? null,
+  paused: pauseDialog.open,
   time: run?.time ?? 0,
   x: vehicle?.x ?? null,
   y: vehicle?.y ?? null,
@@ -2633,9 +2061,10 @@ window.__piggies = () => ({
     return { active: part.active, x: position?.x ?? null, y: position?.y ?? null };
   }) ?? [],
   wingState: vehicle?.wings.map((part) => ({ active: part.active })) ?? [],
-  buildPower: analyzeBuild(parts),
+  buildPower,
   power: vehicle?.power ?? null,
   partCount: parts.length,
+  parts: parts.map(part => ({ ...part })),
   scene: vehicle
     ? {
         hazards: vehicle.scene.hazards.length,

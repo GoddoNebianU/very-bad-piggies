@@ -95,3 +95,14 @@ export const resetCamera = (camera: Camera, x: number, y: number): void => {
   camera.zoom = 1;
   camera.rot = 0;
 };
+
+/** Keep the launch area and the controls in the same coordinate system. */
+export function runFraming(width: number, height: number, top: number, bottom: number) {
+  const available = Math.max(1, height - top - bottom);
+  const scale = Math.min(90, width / (width < 640 ? 8.2 : 15), available / 5.8);
+  return {
+    scale,
+    originY: top + available * 0.65,
+    lookAhead: Math.min(3.2, width * 0.13 / scale),
+  };
+}

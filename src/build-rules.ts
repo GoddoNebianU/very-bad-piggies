@@ -33,7 +33,7 @@ const sameCell = (part: PlacedPart, col: number, row: number) =>
   part.col === col && part.row === row;
 
 export const partsAt = (parts: PlacedPart[], col: number, row: number): PlacedPart[] =>
-  parts.filter((part) => sameCell(part, col, row));
+  parts.filter((part) => part.kind !== "rope" && sameCell(part, col, row));
 
 const structureAt = (parts: PlacedPart[], col: number, row: number, self?: PlacedPart) =>
   parts.some(
@@ -182,5 +182,14 @@ export const placementIssue = (
 };
 
 /** Validity of a part already in the build, ignoring the part itself. */
-export const mountIssue = (parts: PlacedPart[], part: PlacedPart): StringKey | null =>
-  mountIssueFor(parts, part.kind, part.col, part.row, ((part.rot ?? 0) % 4 + 4) % 4, part);
+export const mountIssue = (parts: PlacedPart[], part: PlacedPart): StringKey | null => {
+  if (part.kind === "rope") {
+    const { col, row, linkCol, linkRow } = part;
+    if (linkCol === undefined || linkRow === undefined || (col === linkCol && row === linkRow) ||
+        !partsAt(parts, col, row).length || !partsAt(parts, linkCol, linkRow).length) {
+      return "toast.ropeAnchor";
+    }
+    return Math.abs(col - linkCol) + Math.abs(row - linkRow) > 4 ? "toast.ropeTooLong" : null;
+  }
+  return mountIssueFor(parts, part.kind, part.col, part.row, ((part.rot ?? 0) % 4 + 4) % 4, part);
+};

@@ -110,7 +110,7 @@ export { findSeat };
 export const CELL = 0.62;
 export const WHEEL_RADIUS = 0.3;
 
-const FIXED_DT = 1 / 60;
+export const FIXED_DT = 1 / 60;
 const VERTICAL_THRUST = 58;
 const BALLOON_MASS = BALLOON_ENVELOPE_MASS + BALLOON_HELIUM_MASS;
 const VELOCITY_LIMIT = 46;

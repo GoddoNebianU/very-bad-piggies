@@ -45,7 +45,7 @@ const simulate = (level: Level) => {
       world: worldOfLevel(level),
       hazards: level.hazards,
       fuelPods: level.fuelPods,
-      program: level.program,
+      program: level.program ?? [],
     },
   );
   const collected = level.stars.map(() => false);

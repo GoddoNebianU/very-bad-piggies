@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
+import { LEVELS } from "../src/levels";
 import { chromium, type Browser, type Page } from "playwright";
 
 interface Rect {
@@ -18,6 +19,12 @@ interface BenchLayout {
 interface Snapshot {
   mode: string;
   partCount: number;
+  program: unknown[];
+  parts: unknown[];
+  paused: boolean;
+  levelIndex: number;
+  time: number;
+  x: number | null;
   bench: BenchLayout | null;
 }
 
@@ -318,8 +325,7 @@ describe("build screen layout on phones", () => {
         await page.locator("#launchBtn").click();
         await page.waitForFunction(() => window.__piggies?.().mode === "run");
 
-        // Camera controls and group chips wrap inside the dock; only the
-        // action row may scroll sideways.
+        // All visible controls must stay inside the dock.
         const runDock = await inspectDock(page, "#runDock", ".run-actions");
         expect(runDock.small).toEqual([]);
         expect(runDock.overflow).toEqual([]);
@@ -360,4 +366,152 @@ describe("build screen layout on phones", () => {
       await context.close();
     }
   }, 60_000);
+});
+
+describe("workshop and run flow", () => {
+  test("a small screen can edit, undo, reload, pause and return to the same cart", async () => {
+    const page = await browser.newPage();
+    const snapshot = () => page.evaluate(() => window.__piggies!());
+    try {
+      await openBuild(page, 320, 568);
+      await page.keyboard.press("Enter");
+      const single = await snapshot();
+      expect(single.partCount).toBe(1);
+      await page.locator("#blueprintBtn").click();
+      const cart = await snapshot();
+      expect(cart.partCount).toBe(5);
+      await page.locator("#clearBtn").click();
+      expect((await snapshot()).partCount).toBe(0);
+      await page.locator("#undoBtn").click();
+      expect((await snapshot()).parts).toEqual(cart.parts);
+      await page.keyboard.press("Control+z");
+      expect((await snapshot()).parts).toEqual(single.parts);
+      await page.keyboard.press("Control+Shift+z");
+      await page.reload();
+      await page.locator(".level-card.is-current").click();
+      expect((await snapshot()).partCount).toBe(5);
+      expect(await page.locator("#undoBtn").isDisabled()).toBe(true);
+      await page.locator("#launchBtn").click();
+      await page.waitForFunction(() => window.__piggies!().time > 0.1);
+      await page.keyboard.press("p");
+      const paused = await snapshot();
+      expect(paused.paused).toBe(true);
+      await page.waitForTimeout(120);
+      expect((await snapshot()).time).toBe(paused.time);
+      expect((await snapshot()).x).toBe(paused.x);
+      await page.locator("#resumeBtn").click();
+      await page.waitForFunction(time => window.__piggies!().time > time, paused.time);
+      await page.keyboard.press("Escape");
+      expect((await snapshot()).mode).toBe("build");
+      expect((await snapshot()).partCount).toBe(5);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("a late save opens its chapter and restores the flight program on undo", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    try {
+      await page.goto(baseUrl);
+      await page.evaluate(progress => {
+        localStorage.setItem("piggies-workshop/progress/v1", JSON.stringify(progress));
+      }, Object.fromEntries(LEVELS.slice(0, -1).map(level => [level.id, 3])));
+      await page.reload();
+      expect(await page.locator(".level-card.is-current").getAttribute("data-level")).toBe("23");
+      await page.locator("[data-chapter='0']").click();
+      await page.locator("[data-lang='zh']").click();
+      expect(await page.locator(".level-card").first().getAttribute("data-level")).toBe("0");
+      await page.locator("[data-chapter='5']").click();
+      await page.locator(".level-card.is-current").click();
+      await page.locator("#programPanel summary").click();
+      await page.locator("#programClear").click();
+      await page.locator("#programPanel summary").click();
+      await page.locator("#blueprintBtn").click();
+      expect(await page.evaluate(() => window.__piggies!().program)).toEqual(LEVELS.at(-1)!.program);
+      await page.locator("#undoBtn").click();
+      expect(await page.evaluate(() => window.__piggies!().program)).toEqual([]);
+      await page.locator("#redoBtn").click();
+      await page.reload();
+      await page.locator(".level-card.is-current").click();
+      const restored = await page.evaluate(() => window.__piggies!());
+      expect(restored.program).toEqual(LEVELS.at(-1)!.program);
+      expect(restored.partCount).toBe(LEVELS.at(-1)!.blueprint.length);
+      await page.locator("#launchBtn").click();
+      expect(await page.evaluate(() => window.__piggies!().mode)).toBe("run");
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+});
+
+describe("inventory gestures", () => {
+  test("a drop is one edit, occupied cells reject drops and Escape cancels", async () => {
+    const page = await browser.newPage();
+    const snapshot = () => page.evaluate(() => window.__piggies!());
+    try {
+      await openBuild(page, 1280, 800);
+      const { grid, cell } = (await snapshot()).bench!;
+      const drag = async (col: number) => {
+        await page.locator('[data-kind="frame"]').hover();
+        await page.mouse.down();
+        await page.mouse.move(grid.x + (col + 0.5) * cell, grid.y + 2.5 * cell, { steps: 6 });
+      };
+      await drag(2);
+      await page.mouse.up();
+      expect((await snapshot()).parts).toMatchObject([{ kind: "frame", col: 2, row: 2 }]);
+      await drag(2);
+      await page.mouse.up();
+      await drag(3);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      expect((await snapshot()).mode).toBe("build");
+      expect((await snapshot()).partCount).toBe(1);
+      await page.keyboard.press("Control+z");
+      expect((await snapshot()).partCount).toBe(0);
+      await page.keyboard.press("Control+y");
+      await page.mouse.click(grid.x + 2.5 * cell, grid.y + 2.5 * cell, { button: "right" });
+      expect((await snapshot()).partCount).toBe(0);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  for (const [width, height] of [[390, 844], [844, 390]]) {
+    test(`touch drag from tray to frame and wheel mounts at ${width}x${height}`, async () => {
+      const page = await browser.newPage({ hasTouch: true });
+      const snapshot = () => page.evaluate(() => window.__piggies!());
+      try {
+        await openBuild(page, width, height);
+        const cdp = await page.context().newCDPSession(page);
+        const drag = async (kind: string, row: number) => {
+          const box = (await page.locator(`[data-kind="${kind}"]`).boundingBox())!;
+          const { grid, cell } = (await snapshot()).bench!;
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          const dx = grid.x + cell * 2.5 - x;
+          const dy = grid.y + cell * (row + 0.5) - y;
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          for (let i = 1; i <= 6; i++) {
+            await cdp.send("Input.dispatchTouchEvent", {
+              type: "touchMove", touchPoints: [{ x: x + dx * i / 6, y: y + dy * i / 6 }],
+            });
+          }
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        };
+        await drag("wheel", 3);
+        expect((await snapshot()).partCount).toBe(0);
+        await drag("frame", 2);
+        await drag("wheel", 3);
+        expect((await snapshot()).parts).toMatchObject([
+          { kind: "frame", col: 2, row: 2 }, { kind: "wheel", col: 2, row: 3 },
+        ]);
+        expect(await page.locator(".drag-part").isVisible()).toBe(false);
+        await page.locator("#undoBtn").tap();
+        await page.waitForFunction(() => window.__piggies!().partCount === 1, undefined, { timeout: 1500 });
+        expect((await snapshot()).partCount).toBe(1);
+      } finally {
+        await page.close();
+      }
+    }, 20_000);
+  }
 });

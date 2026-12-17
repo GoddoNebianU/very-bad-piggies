@@ -11,6 +11,8 @@
 
 A Bun web remake of Bad Piggies: on an 8×6 workbench, bolt structural cells, wheels, engines, balloons, rockets, and wings into a cart, then run it over slopes, gullies, and summits to deliver the green pig to the cake. Twenty-four levels span six chapters across Earth, the Moon, Mars, Heaven and Hell, and each level scores three stars. Every visual and sound is generated in code. English is the default interface, with a persistent EN / 中文 switch.
 
+![Campaign map](screenshots/campaign.png)
+
 ![Hell and the volcano](screenshots/world-hell.png)
 
 ![Programmed missile staging](screenshots/missile.png)
@@ -60,7 +62,7 @@ Each chapter adds one idea at a time, then asks for it combined with the last.
 | 5 · Heavens Gate | Heaven | Balloon Lift, Wing Note, Pig Glide, Rocket Hop | Dense air, balloons, propellers, wings, bio wings and pig-only flight |
 | 6 · Inferno | Hell | Cloud Stairs, Sky Route, Umbrella Drop, Sky Finale | Heavy gravity, volcano, gas, water, umbrellas, control groups, programmed missile and staging |
 
-Star rules follow the original structure: one star for the cake, one for all three star crates, and one for a time or build target shown on the level card.
+Star rules follow the original structure: one star for the cake, one for all three star crates, and one for a time or build target shown in the workshop. The map opens at the next playable chapter. Use the numbered buttons to switch chapters.
 
 ## Controls
 
@@ -68,12 +70,17 @@ Star rules follow the original structure: one star for the cake, one for all thr
 
 | Input | Action |
 | --- | --- |
-| Click a part, then a cell | Place a part; click a placed part to take it back |
+| Drag from the tray or select a part and click a cell | Green + marks show valid mounts. Click a placed part to take it back. Press `Esc` to cancel a drag. |
 | Arrow keys / `W` `A` `S` `D` | Move the cell cursor |
 | `Enter` / `Space` | Place at the cursor |
 | `R` or the rotate button | Rotate the part 90° |
 | `Esc` | Clear the current selection |
-| Clear / Use blueprint / Test run | Empty the bench / load the recommended layout / start a run |
+| Right click / `Delete` / `Backspace` | Remove a part and return unsupported attachments to inventory |
+| `Ctrl` / `⌘` + `Z` | Undo an edit, including clearing, loading a blueprint, assigning groups or changing a program |
+| `Ctrl` / `⌘` + `Shift` + `Z` | Redo |
+| Clear / Use blueprint / Test run | Empty the bench / load the recommended parts and flight program / start a run |
+
+The workshop keeps up to 80 edits while you test a level. Switching levels or reloading restores the saved design and starts a fresh history.
 
 ### Test run
 
@@ -81,6 +88,7 @@ Star rules follow the original structure: one star for the cake, one for all thr
 | --- | --- |
 | `→` / `D` or the on-screen right arrow | Accelerate (62% default throttle, full while held) |
 | `←` / `A` or the on-screen left arrow | Brake / reverse (−58% throttle) |
+| `P` or the pause button | Pause or resume. Switching tabs pauses the run. |
 | `Space` | Fire a rocket |
 | `1`–`6` | Toggle control group 1–6 when the build has one; otherwise toggle the matching device |
 | `Q` / `E` | Rotate the camera left / right |
@@ -135,16 +143,11 @@ Pushes to `main` trigger `.github/workflows/pages.yml`, which installs dependenc
 
 ```bash
 bun run check   # tsc --noEmit
+bun test
 bun run build   # vite build
 ```
 
-Latest measured results:
-
-- `bun run check`: passes with no TypeScript errors.
-- `bun test`: 80 passing tests across 13 files, including power-path, mounting, measured-engine, aero, world rules, fuel, programs, groups, camera, hazards, campaign-data and simulated-solution checks. The levels test plays every recommended blueprint in the fixed-step physics with its world and program, and asserts the finish, all three crates and the third star condition.
-- `bun run build`: 22 modules; JS 435.53 kB (115.37 kB gzip), CSS 27.45 kB (6.49 kB gzip), HTML 13.12 kB (3.54 kB gzip), Fredoka woff2 29.73 kB.
-- Language switch tested in Chromium at 1280×720 and 390×844: campaign map, workshop, HUD, coach, program editor and result dialog all change EN ↔ 中文 immediately; the choice survives a reload and updates `document.documentElement.lang`.
-- World and mechanic captures at 1280×720 and 390×844: `world-earth.png`, `world-moon.png`, `world-mars.png`, `world-heaven.png`, `world-hell.png`, `aircraft.png`, `missile.png`, `fuel-refill.png`, `volcano.png`, `groups-camera.png` and `program-editor.png`, each with a `-mobile` counterpart.
+Browser tests use Playwright Chromium. Install it with `bunx playwright install chromium` if needed. The suite covers phone layouts in both orientations, saved designs, edit history and pausing. Campaign tests replay all 24 blueprints with the live run rules and verify all three goals in each level. Run `bun run screenshots` to refresh the mobile layout screenshots.
 
 ## Project structure
 
@@ -152,7 +155,16 @@ Latest measured results:
 .
 ├── index.html          # Menu, HUD, parts box, run dock, result dialog
 ├── src/
-│   ├── main.ts         # State machine, build validation, input, level flow, saves
+│   ├── main.ts         # Game state, input and level transitions
+│   ├── campaign.ts     # Chapter navigation and progress
+│   ├── inventory-drag.ts # Mouse and touch drag handling
+│   ├── workshop.ts     # Placement preview, edit history and launch validation
+│   ├── storage.ts      # Persistent saves
+│   ├── program-editor.ts # Flight program editor
+│   ├── run.ts          # Timing, pickups, finish and star scoring
+│   ├── art.ts          # Drawing functions for parts, vehicles and scenery
+│   ├── menu-scene.ts   # Chapter scenery
+│   ├── campaign.css    # Chapter navigation styles
 │   ├── i18n.ts         # EN / 中文 dictionary, locale persistence, static DOM translation
 │   ├── aero.ts         # Air density, balloons, airfoils, drag, thrust constants
 │   ├── physics.ts      # planck.js world, terrain sampling, vehicle assembly, stepping
